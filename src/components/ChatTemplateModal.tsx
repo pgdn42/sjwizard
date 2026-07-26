@@ -1,5 +1,5 @@
-// src/components/ChatTemplateModal.tsx
 import { useState, useEffect } from "react";
+import { createPortal } from "react-dom";
 import type { ChatTemplateData } from "../types";
 import { 
   addDocument, 
@@ -81,7 +81,7 @@ export function ChatTemplateModal({
 
   const isOwner = templateToEdit ? templateToEdit.ownerId === userId : true;
 
-  return (
+  return createPortal(
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal-content" onClick={(e) => e.stopPropagation()} style={{maxWidth: '500px'}}>
         <h2>{templateToEdit ? "Edit Chat Template" : "New Chat Template"}</h2>
@@ -148,6 +148,7 @@ export function ChatTemplateModal({
           <button onClick={onClose}>Cancel</button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

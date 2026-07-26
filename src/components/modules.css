@@ -1,5 +1,15 @@
 /* --- Component-Specific Styles & Theme Definition --- */
 
+/* Hide scrollbars globally for all scrollable areas inside modules, while allowing scroll */
+.module-wrapper-container *::-webkit-scrollbar {
+  display: none;
+}
+.module-wrapper-container * {
+  -ms-overflow-style: none;  /* IE and Edge */
+  scrollbar-width: none !important;  /* Firefox */
+}
+
+
 :root {
   --color-background: #121212;
   --color-containerbg: #242424;
@@ -49,7 +59,8 @@ button {
   flex-direction: column;
   gap: 10px;
   padding: 5px;
-  max-width: 580px;
+  width: 100%;
+  max-width: 540px;
   margin: 0 auto;
 }
 
@@ -81,6 +92,17 @@ button {
   width: 100%;
   height: 100%;
   box-sizing: border-box;
+}
+
+.module-wrapper-container .section-container {
+  border: none;
+  border-radius: 0;
+  padding: 10px;
+}
+
+.module-wrapper-container.expanded .section-header {
+  padding-left: 25px; /* Leave room for drag badge */
+  padding-right: 50px; /* Leave room for min/max badges */
 }
 
 .section-header {
@@ -757,6 +779,19 @@ button:disabled:hover {
 .sub-title {
   font-size: 0.9em;
   font-style: italic;
+  white-space: nowrap;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  max-width: 250px; /* Constrain width to allow scrolling */
+}
+
+/* Hide scrollbar by default unless hovered/focused if desired, or keep thin */
+.sub-title::-webkit-scrollbar {
+  height: 4px;
+}
+.sub-title::-webkit-scrollbar-thumb {
+  background-color: var(--color-placeholder);
+  border-radius: 4px;
 }
 
 /* --- Loop Block Styles --- */
@@ -854,7 +889,7 @@ button:disabled:hover {
   display: flex;
   flex-direction: column;
   overflow: hidden; 
-  /* Height is controlled by parent .chat-ticket-row */
+  height: 100%;
 }
 
 /* The scrollable area for the list */
@@ -896,6 +931,26 @@ button:disabled:hover {
   flex-shrink: 0; /* Prevents rows from squashing if list is very full */
 }
 
+/* Drag handle for reordering chat templates */
+.chat-row-drag-handle {
+  color: var(--color-placeholder);
+  cursor: grab;
+  letter-spacing: 1px;
+  font-weight: bold;
+  font-size: 0.85em;
+  opacity: 0.35;
+  padding: 0 2px;
+  flex-shrink: 0;
+  user-select: none;
+  touch-action: none; /* Required for dnd-kit PointerSensor */
+}
+.chat-template-row:hover .chat-row-drag-handle {
+  opacity: 1;
+}
+.chat-row-drag-handle:active {
+  cursor: grabbing;
+}
+
 /* Edit Button (Far Right) */
 .row-edit-button {
   margin-left: auto; /* Pushes button to the far right */
@@ -924,12 +979,40 @@ button:disabled:hover {
   align-items: center;
   gap: 8px; /* Space between flag and text */
   height: 36px;
-  flex: 0 1 auto; 
-  max-width: 130px;
+  flex: 1 1 0; /* Grow and shrink to share available space equally */
+  width: 100%; /* Enforce width to allow flex logic to take over */
+  min-width: 0; /* Prevent button from resisting shrink due to content size */
+  max-width: 100%; /* Allow full width when only 1 button exists */
+  padding: 0 10px;
+}
+
+.marquee-container {
+  flex: 1;
+  min-width: 0; /* Prevent nested flex container from resisting shrink */
+  overflow: hidden;
+  text-align: left;
+  display: flex;
+  align-items: center;
+}
+
+.marquee-text {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  padding: 0 10px;
+  display: inline-block;
+  max-width: 100%;
+}
+
+.chat-template-button:hover .marquee-container.is-overflowing .marquee-text {
+  text-overflow: clip;
+  max-width: none; /* Let the text expand so we can scroll it */
+  flex-shrink: 0; /* Prevent flex container from squashing it back down */
+  animation: scrollText 1.5s linear infinite alternate;
+}
+
+@keyframes scrollText {
+  0%, 20% { transform: translateX(0); }
+  80%, 100% { transform: translateX(var(--overflow-dist, -30px)); }
 }
 
 /* New SVG Flag Styling */
