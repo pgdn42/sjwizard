@@ -96,6 +96,19 @@ const selectBeforeCaret = (el: HTMLElement, count: number): boolean => {
 };
 
 /**
+ * Puts the caret back at the end of whatever is selected. Only the failed
+ * replace below needs it, and it is allowed to fail silently: it is tidying up
+ * after an insertion that already went wrong.
+ */
+const collapseSelection = (): void => {
+  try {
+    window.getSelection()?.collapseToEnd();
+  } catch {
+    // A selection the browser will not collapse is not worth an exception here.
+  }
+};
+
+/**
  * Inserts `text` at `el`'s caret, replacing the selection if there is one, and
  * the `replaceCharsBefore` characters in front of it as well. Does NOT focus
  * the element - the caller decides. Returns false when the element is not an
@@ -121,8 +134,10 @@ export const insertTextAtCaret = (
     // overwrite a selection, so the trigger the agent typed leaves in the same
     // edit that brings the text in - one undo step, and no moment where the
     // composer holds both.
-    if (replaceCharsBefore > 0 && !selectBeforeCaret(el, replaceCharsBefore)) {
-      return false;
+    let selected = false;
+    if (replaceCharsBefore > 0) {
+      if (!selectBeforeCaret(el, replaceCharsBefore)) return false;
+      selected = true;
     }
     const normalized = text.replace(/\r\n?/g, "\n");
     // The CXone reply box is a Lexical editor. Lexical mangles multi-line
@@ -140,7 +155,13 @@ export const insertTextAtCaret = (
     // Lexical calls preventDefault() when it consumes the paste. If nothing
     // handled it, fall back to execCommand for plain contenteditables.
     if (paste.defaultPrevented) return true;
-    return document.execCommand("insertText", false, normalized);
+    if (document.execCommand("insertText", false, normalized)) return true;
+    // Nothing was written. If a replace was set up, its characters are still
+    // sitting selected in a live composer, one keystroke from disappearing
+    // without anything having taken their place. Put the caret back at the end
+    // of them and leave the text exactly as the agent typed it.
+    if (selected) collapseSelection();
+    return false;
   }
   return false;
 };

@@ -66,6 +66,16 @@ const WHOLE_REMAINDER = " Vi hörs snart.\nTack för att du väntade.";
 const wholeIndex = () =>
   buildIndex(mirror(tpl("whole", WHOLE_SE, "", { completeWhole: true })));
 
+/** The same template with both languages filled in - the two runs sit in one
+ *  index, so a remainder that ignored the language would splice them together. */
+const BI_WHOLE_EN = "Hello! We speak soon.\nThank you for waiting.";
+const BI_WHOLE_EN_REMAINDER = " We speak soon.\nThank you for waiting.";
+
+const biWholeIndex = () =>
+  buildIndex(
+    mirror(tpl("bi-whole", WHOLE_SE, BI_WHOLE_EN, { completeWhole: true }))
+  );
+
 /** A caret on a line with no soft boundary: both windows are the same text. */
 const w = (window: string) => ({ strict: window, soft: window });
 
@@ -568,5 +578,52 @@ describe("match - completeWhole", () => {
       kind: "continuation",
       replaceLength: 0,
     });
+  });
+
+  // Both languages of a flagged template live in the same segment list, one run
+  // after the other. The remainder walks that list, so nothing but its language
+  // filter keeps a Swedish completion from running straight on into the English
+  // content - which would put both halves into a customer's message on one Tab.
+  it("runs a Swedish completion to the end of the Swedish content only", () => {
+    const hit = expectMatch(biWholeIndex(), w("hej"));
+    expect(hit).toEqual({
+      completion: "!" + WHOLE_REMAINDER,
+      templateId: "bi-whole",
+      language: "SE",
+      // The last Swedish segment, not the last segment of the template.
+      segmentIndex: 2,
+      kind: "continuation",
+      replaceLength: 0,
+    });
+    expect(hit.completion).not.toContain("We speak soon");
+  });
+
+  it("runs an English completion to the end of the English content only", () => {
+    const hit = expectMatch(biWholeIndex(), w("hello"));
+    expect(hit).toEqual({
+      completion: "!" + BI_WHOLE_EN_REMAINDER,
+      templateId: "bi-whole",
+      language: "EN",
+      segmentIndex: 2,
+      kind: "continuation",
+      replaceLength: 0,
+    });
+    expect(hit.completion).not.toContain("Vi hörs snart");
+  });
+
+  it("keeps the chained remainder inside its own language too", () => {
+    const index = biWholeIndex();
+    expect(nextSegment(index, "bi-whole", "SE", 0)).toEqual({
+      text: "Vi hörs snart.\nTack för att du väntade.",
+      separator: " ",
+      segmentIndex: 2,
+    });
+    expect(nextSegment(index, "bi-whole", "EN", 0)).toEqual({
+      text: "We speak soon.\nThank you for waiting.",
+      separator: " ",
+      segmentIndex: 2,
+    });
+    // The Swedish run ends where its own content ends, English or not.
+    expect(nextSegment(index, "bi-whole", "SE", 2)).toBeNull();
   });
 });

@@ -31,11 +31,37 @@ const MUTATION_DEBOUNCE_MS = 100;
 /** Stands in for the newline the accepted text really carries. */
 const NEWLINE_GLYPH = "⏎ ";
 
+/**
+ * Marks a suggestion that replaces the text in front of the caret rather than
+ * adding to it - the arrow reads as "this code becomes that", which is the one
+ * thing about a trigger the agent has to be able to see before pressing Tab.
+ */
+const TRIGGER_ARROW = " → ";
+
+/**
+ * A suggestion as one line of ghost text: every newline drawn as a glyph.
+ *
+ * The overlay is a single `white-space: pre` div outside the editor, so a real
+ * newline in it would break out of the caret's line and draw across the page.
+ * Anything that can span sentences - a chained segment, a whole flagged
+ * template, a trigger's whole content - goes through here first. Single-line
+ * text comes back unchanged, which is why the ordinary completion can use it
+ * too. Exported for its unit test; the controller is otherwise DOM-bound.
+ */
+export const displayify = (text: string): string =>
+  text.replace(/\n/g, NEWLINE_GLYPH);
+
 interface Pending {
   /** Exactly what Tab inserts - separator included when chaining. */
   insert: string;
   /** What the ghost draws. Same thing, with newlines shown as a glyph. */
   display: string;
+  /**
+   * Characters immediately in front of the caret that accepting has to swallow:
+   * the trigger code that summoned this suggestion. 0 for everything else,
+   * which only ever adds text.
+   */
+  replaceLength: number;
   /**
    * The match windows this suggestion was computed against. Carried here rather
    * than alongside, so the text they belong to cannot drift away from them:
@@ -233,8 +259,13 @@ export function initAutocomplete(provider: CorpusProvider): () => void {
     return {
       insert: next.separator + next.text,
       // The glyph is what the newline looks like; `insert` keeps the real one.
+      // The separator in front and the newlines inside are the same problem -
+      // a flagged template hands back its whole remainder here, newlines and
+      // all - so both are drawn the same way.
       display:
-        (next.separator === "\n" ? NEWLINE_GLYPH : next.separator) + next.text,
+        (next.separator === "\n" ? NEWLINE_GLYPH : next.separator) +
+        displayify(next.text),
+      replaceLength: 0,
       windows: context.windows,
       templateId: after.templateId,
       language: after.language,
@@ -254,27 +285,46 @@ export function initAutocomplete(provider: CorpusProvider): () => void {
     }
     // The matcher enforces the minimum window length and returns null below it.
     const hit = match(index, context.windows);
-    // Trigger matches are indexed and ranked but not yet offered: accepting one
-    // replaces typed text, which needs the display and insert work that comes
-    // with them. Until then they read exactly like no match at all.
-    if (!hit || hit.kind === "trigger") {
+    if (!hit) {
       idle();
       return;
     }
+    const origin = {
+      windows: context.windows,
+      templateId: hit.templateId,
+      language: hit.language,
+      segmentIndex: hit.segmentIndex,
+    };
+    // Three shapes, told apart in this order.
+    //
+    // A trigger stands for a whole template and accepting it swallows the code
+    // that summoned it, so it carries the matcher's replace length through to
+    // accept() and wears the arrow that says the typed text is about to go.
+    //
+    // A completion is the ordinary case: the untyped remainder, appended.
+    //
     // An empty completion is not a miss: it means the window already reached
     // the end of the segment, because the agent typed the sentence out in full.
     // That is the same place accepting a completion lands, so it earns the same
     // offer - the template's next sentence.
-    const suggestion: Pending | null = hit.completion
-      ? {
-          insert: hit.completion,
-          display: hit.completion,
-          windows: context.windows,
-          templateId: hit.templateId,
-          language: hit.language,
-          segmentIndex: hit.segmentIndex,
-        }
-      : chainedPending(hit, context);
+    const suggestion: Pending | null =
+      hit.kind === "trigger"
+        ? {
+            ...origin,
+            insert: hit.completion,
+            display: TRIGGER_ARROW + displayify(hit.completion),
+            replaceLength: hit.replaceLength,
+          }
+        : hit.completion
+          ? {
+              ...origin,
+              insert: hit.completion,
+              // Identical to the completion unless a flagged template extended
+              // it past the end of its first sentence.
+              display: displayify(hit.completion),
+              replaceLength: 0,
+            }
+          : chainedPending(hit, context);
     if (!suggestion) {
       idle();
       return;
@@ -296,6 +346,11 @@ export function initAutocomplete(provider: CorpusProvider): () => void {
     // re-render. So the caret is read again here and has to still stand exactly
     // where the suggestion was computed. Whatever else goes wrong, text is
     // never spliced into a live customer message on a stale premise.
+    //
+    // The same check is what makes `replaceLength` safe to act on: both windows
+    // still matching means the characters in front of the caret are the ones
+    // the match was made against, so the replace can only swallow the trigger
+    // code the agent typed.
     const before = readCaretContext(el);
     if (
       !before ||
@@ -309,7 +364,7 @@ export function initAutocomplete(provider: CorpusProvider): () => void {
     accepting = true;
     let inserted = false;
     try {
-      inserted = insertTextAtCaret(el, accepted.insert);
+      inserted = insertTextAtCaret(el, accepted.insert, accepted.replaceLength);
     } catch (error) {
       if (DEBUG) console.debug("[sjw-ac] insert failed:", error);
     } finally {

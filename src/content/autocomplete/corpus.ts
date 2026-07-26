@@ -171,8 +171,10 @@ export const SAMPLE_MIRROR: ChatTemplateMirror = {
       contentEN:
         "Hi, you are chatting with Daniel. Could I have your booking number, it usually starts with W and consists of 8 letters and numbers? Thank you.",
       completeWhole: false,
-      triggersSE: [],
-      triggersEN: [],
+      // The trigger tier, live in the harness: typing the code alone offers the
+      // whole template and accepting it swallows the code.
+      triggersSE: ["bok"],
+      triggersEN: ["book"],
     },
     {
       id: "sample-delay-compensation",
@@ -182,7 +184,9 @@ export const SAMPLE_MIRROR: ChatTemplateMirror = {
       labelEN: "Delay compensation",
       contentEN:
         "Thank you for waiting!\nI can see that the train was delayed more than 20 minutes, so you are entitled to compensation.\nI am registering the case now and you will get an answer within 5-10 working days.\nThe refund goes back to the same card that was used for the purchase.",
-      completeWhole: false,
+      // Four sentences on four lines: the flag makes the first of them offer
+      // all four, so one Tab writes the whole answer.
+      completeWhole: true,
       triggersSE: [],
       triggersEN: [],
     },
