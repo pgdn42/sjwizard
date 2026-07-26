@@ -92,6 +92,32 @@ describe("matchWindows", () => {
     expect(matchWindows("Tack 👨‍👩‍👧 kan du").soft).toBe(" kan du");
   });
 
+  // What a picker or a phone keyboard actually emits: the pictograph is
+  // followed by components, so the last codepoint before the space is not
+  // itself pictographic. The heart and the warning sign each carry a trailing
+  // U+FE0F; the last two are spelled as escapes to keep them legible.
+  it("resets the soft window after a composed emoji sequence", () => {
+    const composed = {
+      "heart + VS16": "❤️",
+      "warning + VS16": "⚠️",
+      "thumbs up + skin tone": "\u{1F44D}\u{1F3FD}",
+      "SE flag (two regional indicators)": "\u{1F1F8}\u{1F1EA}",
+    };
+    for (const [name, emoji] of Object.entries(composed)) {
+      const before = `Tack ${emoji} kan du`;
+      expect([name, matchWindows(before).soft]).toEqual([name, " kan du"]);
+      expect(matchWindows(before).strict).toBe(before);
+    }
+  });
+
+  it("does not reset the soft window on a digit", () => {
+    // Emoji components cover ASCII digits, # and *, so a boundary must never
+    // rest on one: "Kan du 12 nya" is one window, not two.
+    expect(matchWindows("Kan du 12 nya").soft).toBe("Kan du 12 nya");
+    expect(matchWindows("Kan du #4 nya").soft).toBe("Kan du #4 nya");
+    expect(matchWindows("Kan du 4* nya").soft).toBe("Kan du 4* nya");
+  });
+
   it("keeps decimals and domains whole in both windows", () => {
     for (const before of ["Avgång 12,30 från", "Avgång 12.30 från", "Se sj.se för"]) {
       expect(matchWindows(before)).toEqual({ strict: before, soft: before });
@@ -131,5 +157,33 @@ describe("matchWindows", () => {
 
   it("keeps trailing whitespace the user typed", () => {
     expect(matchWindows("Hej, ")).toEqual({ strict: "Hej, ", soft: " " });
+  });
+
+  // The property the controller rests on: comparing both windows can never be
+  // stricter than comparing the strict one alone, because soft is derived from
+  // it. If this ever breaks, accept()'s re-validation has changed meaning.
+  it("always leaves the soft window a suffix of the strict one", () => {
+    for (const before of [
+      "",
+      "Kan du skicka",
+      "Hej!\nKan du skicka",
+      "Hej. Kan du",
+      "Hej, kan du",
+      "Hej, ",
+      "Tack :) Kan du",
+      "Tack:D kan du",
+      "Tack 😀 kan du",
+      "Tack ❤️ kan du",
+      "Tack \u{1F44D}\u{1F3FD} kan du",
+      "Hej \u{1F1F8}\u{1F1EA} kan du",
+      "Avgång 12,30 från",
+      "Kan du 12 nya",
+      "Hej. Tack, kan du",
+      "Hej, tack. Kan du",
+      "Hej, tack\nKan du, snälla",
+    ]) {
+      const { strict, soft } = matchWindows(before);
+      expect([before, strict.endsWith(soft)]).toEqual([before, true]);
+    }
   });
 });

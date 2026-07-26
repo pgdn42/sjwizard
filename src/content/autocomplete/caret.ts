@@ -100,17 +100,30 @@ function strictWindow(line: string): string {
 }
 
 /**
+ * An emoji as it actually arrives from a picker or a phone keyboard: a
+ * pictograph (or a regional indicator, for flags) plus whatever components
+ * trail it. Matching the pictograph alone would miss most real input, because
+ * the codepoint right before the space is usually a component - the U+FE0F in
+ * "❤️", the skin tone in "👍🏽", the second half of "🇸🇪".
+ *
+ * The trailing run is spelled out rather than written as `\p{Emoji_Component}`,
+ * which also covers the ASCII digits, "#" and "*" - and would turn every "12 "
+ * into a boundary.
+ */
+const EMOJI =
+  "(?:\\p{Extended_Pictographic}|\\p{Regional_Indicator})[\\p{Emoji_Modifier}\\uFE0F]*";
+
+/**
  * Everything the strict window breaks on, plus commas, the emoticons above and
- * any pictographic character. Each still only counts with whitespace after it -
- * the same guard that keeps "12.30" whole keeps "12,30" whole. Longest
- * alternative first, so a future emoticon that starts with a shorter one cannot
- * be swallowed by it.
+ * emoji. Each still only counts with whitespace after it - the same guard that
+ * keeps "12.30" whole keeps "12,30" whole. Longest emoticon first, so a future
+ * one that starts with a shorter one cannot be swallowed by it.
  */
 const SOFT_BOUNDARY = new RegExp(
   `(?:[.!?,]|${[...EMOTICONS]
     .sort((a, b) => b.length - a.length)
     .map(escapeRegExp)
-    .join("|")}|\\p{Extended_Pictographic})(?=\\s)`,
+    .join("|")}|${EMOJI})(?=\\s)`,
   "gu"
 );
 
