@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect, useRef } from "react";
 import type { User } from "firebase/auth";
 import type { CopyConfig, FormData } from "../types";
-import type { UserSettings } from "../App";
+import type { UserSettings } from "../types";
 import { buildStringFromTemplate, getCaretCoordinates } from "../utils";
 import { ManageButtonsTab } from "./ManageButtonsTab";
 import { moduleNames, allModuleParts } from "../data/templateFields";
@@ -62,7 +62,6 @@ const placeholderData: FormData = {
     extraNote: "Extra info",
     notesContent: "This is a note.",
   },
-  train: {},
   templates: { selectedTemplate: "", templateContent: "" }
 };
 
@@ -211,9 +210,17 @@ const activePlaceholderData = useMemo(() => {
       if (lastChar === "@") {
         setTriggerPosition(cursorPos);
         const coords = getCaretCoordinates(textarea, cursorPos);
+        
+        // Check if popover would overflow right edge of viewport
+        const popoverWidth = 300; // Width from CSS
+        const viewportWidth = window.innerWidth;
+        const wouldOverflow = coords.left + popoverWidth > viewportWidth;
+        
         // Position relative to viewport (since modal is fixed)
-        // Adjust the 'top' slightly to appear below the cursor line
-        setPopoverPosition({ top: coords.top + 20, left: coords.left }); 
+        // If would overflow, align right edge of popover with cursor position
+        const leftPos = wouldOverflow ? coords.left - popoverWidth : coords.left;
+        
+        setPopoverPosition({ top: coords.top + 20, left: leftPos }); 
         setFieldPickerOpen(true);
       }
     }

@@ -5,7 +5,7 @@ import {
   SortableContext,
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
-import type { UserSettings } from "../App";
+import type { UserSettings } from "../types";
 import type { CopyConfig, CustomButton } from "../types";
 import { ButtonListItem } from "./ButtonListItem";
 import { IconPickerPopover } from "./IconPickerPopover";
