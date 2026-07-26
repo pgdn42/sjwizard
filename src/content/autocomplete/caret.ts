@@ -7,8 +7,9 @@
 //
 // The line context answers two questions the controller needs on every
 // keystroke: is there text after the caret on this line (then a suggestion
-// would overlap it, so there must not be one), and what is the match window -
-// the text back to the nearest line break, sentence end, or field start.
+// would overlap it, so there must not be one), and what are the match windows -
+// the text back to the nearest line break, sentence end, or field start, and
+// the shorter cut of it that also breaks on commas, emoticons and emoji.
 
 /** Tag names that end a visual line. Cheaper - and layout-safe - than asking
  *  getComputedStyle for the display of every node on every keystroke. */
@@ -19,6 +20,23 @@ const BLOCK_TAGS = new Set([
   "SECTION", "TABLE", "TD", "TH", "TR", "UL",
 ]);
 
+/**
+ * The two match windows, both read backwards from the caret.
+ *
+ * `strict` is the sentence the agent is writing, and the only thing matched
+ * against today. `soft` cuts the same text shorter, at the punctuation that
+ * ends a thought without ending a sentence: it is what a trigger keyword will
+ * be looked up in, so one can still fire after a comma or an emoji while
+ * completions keep matching whole sentences.
+ *
+ * `soft` is always a suffix of `strict`, and equal to it when the sentence
+ * holds no softer boundary.
+ */
+export interface CaretWindows {
+  strict: string;
+  soft: string;
+}
+
 export interface CaretContext {
   /** Viewport x of the caret. */
   x: number;
@@ -26,8 +44,8 @@ export interface CaretContext {
   y: number;
   /** Height of the caret's line box. */
   height: number;
-  /** Typed text from the caret back to the nearest boundary. */
-  window: string;
+  /** Typed text from the caret back to the nearest boundary of each kind. */
+  windows: CaretWindows;
   /** True when non-whitespace text follows the caret on its visual line. */
   textAfter: boolean;
   /** Viewport x of the composer's content-box right edge. */
@@ -49,12 +67,29 @@ export function readCaretContext(el: HTMLElement): CaretContext | null {
 }
 
 /**
- * The match window: everything from the caret back to the nearest newline,
- * end of sentence, or start of field. Leading whitespace is left in - the
- * matcher trims it and counts characters itself.
+ * The strict match window: everything from the caret back to the nearest
+ * newline, end of sentence, or start of field. Leading whitespace is left in -
+ * the matcher trims it and counts characters itself.
  */
 export function matchWindow(before: string): string {
-  const line = before.slice(before.lastIndexOf("\n") + 1);
+  return strictWindow(lineAt(before));
+}
+
+/** Both windows for the same caret, read off the same line in one pass each. */
+export function matchWindows(before: string): CaretWindows {
+  const line = lineAt(before);
+  return { strict: strictWindow(line), soft: softWindow(line) };
+}
+
+/** Emoticons that end a thought the way a comma does. Exported so the rest of
+ *  the extension talks about the same list. */
+export const EMOTICONS: readonly string[] = [":)", ":(", ":D", ";)", ":P", "<3"];
+
+/** The text of the caret's own line - everything after the last newline. */
+const lineAt = (before: string): string =>
+  before.slice(before.lastIndexOf("\n") + 1);
+
+function strictWindow(line: string): string {
   let start = 0;
   for (let i = 0; i < line.length - 1; i++) {
     // A terminator only ends a sentence when whitespace follows it, so "12.30"
@@ -62,6 +97,35 @@ export function matchWindow(before: string): string {
     if (isTerminator(line[i]) && isSpace(line[i + 1])) start = i + 1;
   }
   return line.slice(start);
+}
+
+/**
+ * Everything the strict window breaks on, plus commas, the emoticons above and
+ * any pictographic character. Each still only counts with whitespace after it -
+ * the same guard that keeps "12.30" whole keeps "12,30" whole. Longest
+ * alternative first, so a future emoticon that starts with a shorter one cannot
+ * be swallowed by it.
+ */
+const SOFT_BOUNDARY = new RegExp(
+  `(?:[.!?,]|${[...EMOTICONS]
+    .sort((a, b) => b.length - a.length)
+    .map(escapeRegExp)
+    .join("|")}|\\p{Extended_Pictographic})(?=\\s)`,
+  "gu"
+);
+
+function softWindow(line: string): string {
+  let start = 0;
+  // The last boundary wins, and it is never earlier than the strict one - every
+  // strict boundary is a soft boundary too - so `soft` is a suffix of `strict`.
+  for (const boundary of line.matchAll(SOFT_BOUNDARY)) {
+    start = boundary.index + boundary[0].length;
+  }
+  return line.slice(start);
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 const isSpace = (char: string): boolean => /\s/.test(char);
@@ -112,7 +176,7 @@ function readEditableCaret(el: HTMLElement): LocalContext | null {
     x: rect.left,
     y: rect.top,
     height: rect.height,
-    window: matchWindow(before),
+    windows: matchWindows(before),
     textAfter: /\S/.test(after.split("\n", 1)[0] ?? ""),
   };
 }
@@ -271,7 +335,7 @@ function readInputCaret(
     x: coordinates.left,
     y: coordinates.top,
     height: coordinates.height,
-    window: matchWindow(value.slice(0, position)),
+    windows: matchWindows(value.slice(0, position)),
     textAfter: /\S/.test(value.slice(position).split("\n", 1)[0] ?? ""),
   };
 }

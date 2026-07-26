@@ -6,7 +6,11 @@
 // to throw: a failure hides the ghost and returns to idle, and the agent keeps
 // typing as if the extension were not installed.
 
-import { readCaretContext, type CaretContext } from "./caret";
+import {
+  readCaretContext,
+  type CaretContext,
+  type CaretWindows,
+} from "./caret";
 import type { CorpusProvider } from "./corpus";
 import { destroyGhost, hideGhost, isGhostVisible, showGhost } from "./ghost";
 import { insertTextAtCaret } from "./insert";
@@ -33,11 +37,11 @@ interface Pending {
   /** What the ghost draws. Same thing, with newlines shown as a glyph. */
   display: string;
   /**
-   * The match window this suggestion was computed against. Carried here rather
-   * than alongside, so the text it belongs to cannot drift away from it: accept
-   * re-reads the caret and refuses to insert unless the window still matches.
+   * The match windows this suggestion was computed against. Carried here rather
+   * than alongside, so the text they belong to cannot drift away from them:
+   * accept re-reads the caret and refuses to insert unless both still match.
    */
-  window: string;
+  windows: CaretWindows;
   templateId: string;
   language: Lang;
   segmentIndex: number;
@@ -95,7 +99,7 @@ export function initAutocomplete(provider: CorpusProvider): () => void {
    * like that can leave a suggestion on screen a moment longer than it deserves.
    * Harmless on the display side, and the dangerous half is backstopped where
    * it matters: accept() re-reads the caret and refuses to insert unless the
-   * live match window still equals the one the suggestion was computed from.
+   * live match windows still equal the ones the suggestion was computed from.
    */
   const readText = (el: HTMLElement): string =>
     el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement
@@ -103,7 +107,12 @@ export function initAutocomplete(provider: CorpusProvider): () => void {
       : el.textContent ?? "";
 
   const anchorKeyOf = (context: CaretContext): string =>
-    `${Math.round(context.x)}|${Math.round(context.y)}|${context.window}`;
+    `${Math.round(context.x)}|${Math.round(context.y)}|${context.windows.strict}`;
+
+  /** The suggestion belongs to one exact pair of windows, so both have to still
+   *  be what they were - neither one alone speaks for the other. */
+  const sameWindows = (a: CaretWindows, b: CaretWindows): boolean =>
+    a.strict === b.strict && a.soft === b.soft;
 
   // --- composer discovery --------------------------------------------------
 
@@ -226,7 +235,7 @@ export function initAutocomplete(provider: CorpusProvider): () => void {
       // The glyph is what the newline looks like; `insert` keeps the real one.
       display:
         (next.separator === "\n" ? NEWLINE_GLYPH : next.separator) + next.text,
-      window: context.window,
+      windows: context.windows,
       templateId: after.templateId,
       language: after.language,
       segmentIndex: next.segmentIndex,
@@ -244,7 +253,7 @@ export function initAutocomplete(provider: CorpusProvider): () => void {
       return;
     }
     // The matcher enforces the minimum window length and returns null below it.
-    const hit = match(index, context.window);
+    const hit = match(index, context.windows.strict);
     if (!hit) {
       idle();
       return;
@@ -257,7 +266,7 @@ export function initAutocomplete(provider: CorpusProvider): () => void {
       ? {
           insert: hit.completion,
           display: hit.completion,
-          window: context.window,
+          windows: context.windows,
           templateId: hit.templateId,
           language: hit.language,
           segmentIndex: hit.segmentIndex,
@@ -285,7 +294,11 @@ export function initAutocomplete(provider: CorpusProvider): () => void {
     // where the suggestion was computed. Whatever else goes wrong, text is
     // never spliced into a live customer message on a stale premise.
     const before = readCaretContext(el);
-    if (!before || before.textAfter || before.window !== accepted.window) {
+    if (
+      !before ||
+      before.textAfter ||
+      !sameWindows(before.windows, accepted.windows)
+    ) {
       idle();
       return;
     }
@@ -416,8 +429,8 @@ export function initAutocomplete(provider: CorpusProvider): () => void {
   // is, so the suggestion is recomputed from here as well.
   //
   // Unchanged: the caret moved on its own (click, arrow key, range selection)
-  // and the suggestion is stale. Unless the window before the caret is still
-  // the one the ghost was drawn for, in which case only the geometry moved -
+  // and the suggestion is stale. Unless the windows before the caret are still
+  // the ones the ghost was drawn for, in which case only the geometry moved -
   // an editor re-rendering its own DOM after an insertion - and the ghost
   // follows instead of dying.
   const onSelectionChange = guard(() => {
@@ -430,7 +443,7 @@ export function initAutocomplete(provider: CorpusProvider): () => void {
     const context = readCaretContext(attached);
     if (
       !context ||
-      context.window !== pending.window ||
+      !sameWindows(context.windows, pending.windows) ||
       context.textAfter ||
       !caretInView(attached, context)
     ) {
