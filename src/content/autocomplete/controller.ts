@@ -32,6 +32,12 @@ interface Pending {
   insert: string;
   /** What the ghost draws. Same thing, with newlines shown as a glyph. */
   display: string;
+  /**
+   * The match window this suggestion was computed against. Carried here rather
+   * than alongside, so the text it belongs to cannot drift away from it: accept
+   * re-reads the caret and refuses to insert unless the window still matches.
+   */
+  window: string;
   templateId: string;
   language: Lang;
   segmentIndex: number;
@@ -52,10 +58,7 @@ export function initAutocomplete(provider: CorpusProvider): () => void {
   /** True between an accepted completion and the frame that follows it. */
   let accepting = false;
   let lastText = "";
-  /** The window the visible ghost was drawn for - a caret that moves anywhere
-   *  else changes it, which is how a bare caret move is spotted. */
-  let anchorWindow: string | null = null;
-  /** Where on screen it was drawn, so a pure re-layout can be told apart. */
+  /** Where the ghost was drawn, so a pure re-layout can be told apart. */
   let anchorKey: string | null = null;
   let repositionRaf = 0;
   let chainTimer = 0;
@@ -82,7 +85,6 @@ export function initAutocomplete(provider: CorpusProvider): () => void {
   const idle = (): void => {
     pending = null;
     anchorKey = null;
-    anchorWindow = null;
     hideGhost();
   };
 
@@ -190,7 +192,6 @@ export function initAutocomplete(provider: CorpusProvider): () => void {
       context.maxRightX
     );
     anchorKey = anchorKeyOf(context);
-    anchorWindow = context.window;
   };
 
   const update = (): void => {
@@ -212,6 +213,7 @@ export function initAutocomplete(provider: CorpusProvider): () => void {
     pending = {
       insert: hit.completion,
       display: hit.completion,
+      window: context.window,
       templateId: hit.templateId,
       language: hit.language,
       segmentIndex: hit.segmentIndex,
@@ -225,6 +227,18 @@ export function initAutocomplete(provider: CorpusProvider): () => void {
     if (!attached || !pending) return;
     const el = attached;
     const accepted = pending;
+
+    // A visible ghost is not proof that the suggestion still fits. Visibility
+    // rests on edit signals, and an application can rewrite its own composer
+    // without either of them - a restored draft, an assist injection, a late
+    // re-render. So the caret is read again here and has to still stand exactly
+    // where the suggestion was computed. Whatever else goes wrong, text is
+    // never spliced into a live customer message on a stale premise.
+    const before = readCaretContext(el);
+    if (!before || before.textAfter || before.window !== accepted.window) {
+      idle();
+      return;
+    }
 
     accepting = true;
     let inserted = false;
@@ -270,6 +284,7 @@ export function initAutocomplete(provider: CorpusProvider): () => void {
           display:
             (next.separator === "\n" ? NEWLINE_GLYPH : next.separator) +
             next.text,
+          window: context.window,
           templateId: accepted.templateId,
           language: accepted.language,
           segmentIndex: next.segmentIndex,
@@ -377,11 +392,11 @@ export function initAutocomplete(provider: CorpusProvider): () => void {
       update();
       return;
     }
-    if (!isGhostVisible()) return;
+    if (!isGhostVisible() || !pending) return;
     const context = readCaretContext(attached);
     if (
       !context ||
-      context.window !== anchorWindow ||
+      context.window !== pending.window ||
       context.textAfter ||
       !caretInView(attached, context)
     ) {
