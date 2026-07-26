@@ -32,7 +32,11 @@ function localArea(): chrome.storage.LocalStorageArea | null {
 /**
  * Writes the chat-template corpus to storage. `sorted` must already be in
  * panel display order - the order carries ranking priority downstream.
- * Templates without an id are dropped; text is passed through untouched.
+ * Templates without an id are dropped. Text is passed through untrimmed; the
+ * only normalization is coalescing a missing field to "", because legacy
+ * Firestore docs can lack labelEN/contentEN and chrome.storage would drop the
+ * undefined-valued key, leaving a payload that breaks the MirrorTemplate
+ * contract the content script relies on.
  */
 export async function mirrorChatTemplates(
   sorted: ChatTemplateData[]
@@ -44,10 +48,10 @@ export async function mirrorChatTemplates(
     .filter((t): t is ChatTemplateData & { id: string } => Boolean(t.id))
     .map((t) => ({
       id: t.id,
-      labelSE: t.labelSE,
-      contentSE: t.contentSE,
-      labelEN: t.labelEN,
-      contentEN: t.contentEN,
+      labelSE: t.labelSE ?? "",
+      contentSE: t.contentSE ?? "",
+      labelEN: t.labelEN ?? "",
+      contentEN: t.contentEN ?? "",
     }));
 
   const payload: ChatTemplateMirror = {

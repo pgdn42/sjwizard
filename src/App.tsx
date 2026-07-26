@@ -135,6 +135,13 @@ function App() {
   const [flashSave, setFlashSave] = useState(false);
   const layoutTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
+  // Load signals for the autocomplete mirror: it must never write the initial
+  // empty array over a good corpus. `isLoading` cannot answer this - it is
+  // cleared by the settings fetch (and immediately when signed out), not by the
+  // chat-template snapshot.
+  const authResolvedRef = useRef(false);
+  const chatTemplatesLoadedRef = useRef(false);
+
   const [editingLayoutId, setEditingLayoutId] = useState<string | null>(null);
   const [editingLayoutName, setEditingLayoutName] = useState<string>("");
   const [isAddModuleModalOpen, setIsAddModuleModalOpen] = useState(false);
@@ -251,6 +258,7 @@ function App() {
   // Effect to listen for auth state changes
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
+      authResolvedRef.current = true;
       setCurrentUser(user);
     });
     return () => unsubscribe();
@@ -259,6 +267,7 @@ function App() {
   // Effect to load all user data
   useEffect(() => {
     if (!currentUser) {
+      chatTemplatesLoadedRef.current = false;
       setAllTemplates([]);
       setChatTemplates([]);
       setUserSettings(defaultUserSettings);
@@ -292,6 +301,7 @@ function App() {
       currentUser.uid,
       (fetchedDocs) => {
         const chats = fetchedDocs as ChatTemplateData[];
+        chatTemplatesLoadedRef.current = true;
         setChatTemplates(chats);
       }
     );
@@ -461,12 +471,20 @@ function App() {
   }, []);
 
   // Mirror the chat templates to chrome.storage (in panel display order) so the
-  // CXone autocomplete content script can read them.
+  // CXone autocomplete content script can read them. Signed in, wait for the
+  // first snapshot: mirroring the pre-load empty array would wipe a working
+  // corpus whenever Firestore is slow or unreachable. Signed out, the empty
+  // list is an intentional clear and is mirrored - but only once auth has
+  // actually resolved, since `currentUser` is also null while it is pending.
   useEffect(() => {
+    const ready = currentUser
+      ? chatTemplatesLoadedRef.current
+      : authResolvedRef.current;
+    if (!ready) return;
     mirrorChatTemplates(
       sortChatTemplates(chatTemplates, userSettings.chatTemplateOrder || [])
     );
-  }, [chatTemplates, userSettings.chatTemplateOrder]);
+  }, [currentUser, chatTemplates, userSettings.chatTemplateOrder]);
 
   const templateOptions: TemplateOption[] = useMemo(() => {
     return allTemplates.map((template) => ({
