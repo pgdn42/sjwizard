@@ -10,6 +10,8 @@ export default defineConfig({
       input: {
         main: "index.html",
         content: "src/content/index.ts",
+        cxone: "src/content/cxone.ts",
+        cxoneTest: "cxone-test.html",
       },
       output: {
         // This is crucial for Chrome extensions

@@ -3,6 +3,12 @@
   "name": "SJ Wizard",
   "version": "1.0.0",
   "description": "A brief description of what this extension does.",
+  "icons": {
+    "16": "icon16.png",
+    "32": "icon32.png",
+    "48": "icon48.png",
+    "128": "icon128.png"
+  },
   "side_panel": {
     "default_path": "index.html"
   },
@@ -14,6 +20,10 @@
     {
       "matches": ["https://ba-prod.kund.adp.sj.se/siebel/app/loyalty/sve*"],
       "js": ["assets/content.js"]
+    },
+    {
+      "matches": ["https://*.nicecxone.com/*", "http://localhost/*"],
+      "js": ["assets/cxone.js"]
     }
   ]
 }

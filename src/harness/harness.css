@@ -1,0 +1,433 @@
+/* SJ Wizard - styling for the local CXone-like test harness page.
+   Everything is local: no framework, no CDN, no web fonts. */
+
+:root {
+  --sjw-bg: #eef1f6;
+  --sjw-surface: #ffffff;
+  --sjw-surface-alt: #f7f9fc;
+  --sjw-line: #dde3ec;
+  --sjw-line-strong: #c6d0dd;
+  --sjw-ink: #1c2530;
+  --sjw-ink-muted: #5d6b7d;
+  --sjw-ink-faint: #8a97a8;
+  --sjw-brand: #0b2a4a;
+  --sjw-accent: #1f6fd0;
+  --sjw-accent-soft: #e8f0fb;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--sjw-bg);
+  color: var(--sjw-ink);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue",
+    Arial, sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+code {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, "Courier New", monospace;
+  font-size: 0.92em;
+  background: var(--sjw-bg);
+  border-radius: 3px;
+  padding: 0 3px;
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+}
+
+/* --- top bar ------------------------------------------------------------ */
+
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex: 0 0 auto;
+  padding: 0 16px;
+  height: 52px;
+  background: var(--sjw-brand);
+  color: #fff;
+}
+
+.topbar__brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 600;
+}
+
+.topbar__logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 24px;
+  border-radius: 3px;
+  background: #d3242b;
+  font-size: 13px;
+  letter-spacing: 0.06em;
+}
+
+.topbar__title em {
+  font-style: normal;
+  font-weight: 400;
+  opacity: 0.65;
+}
+
+.topbar__tools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.topbar__search {
+  width: 220px;
+  padding: 5px 9px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font: inherit;
+  font-size: 13px;
+}
+
+.topbar__search::placeholder {
+  color: rgba(255, 255, 255, 0.6);
+}
+
+.topbar__search:focus {
+  outline: 2px solid rgba(255, 255, 255, 0.5);
+  outline-offset: -1px;
+}
+
+.topbar__agent {
+  font-size: 13px;
+  opacity: 0.8;
+}
+
+/* --- layout ------------------------------------------------------------- */
+
+.layout {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+}
+
+.conversation {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  background: var(--sjw-surface);
+}
+
+.conversation__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--sjw-line);
+}
+
+.conversation__title {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.conversation__meta {
+  color: var(--sjw-ink-muted);
+  font-size: 12px;
+}
+
+.conversation__badges {
+  display: flex;
+  gap: 6px;
+}
+
+.badge {
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: var(--sjw-accent-soft);
+  color: var(--sjw-accent);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.badge--muted {
+  background: var(--sjw-bg);
+  color: var(--sjw-ink-muted);
+}
+
+/* --- message history ---------------------------------------------------- */
+
+.history {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px;
+  background: var(--sjw-surface-alt);
+}
+
+.msg {
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 12px;
+  max-width: 70%;
+}
+
+.msg--agent {
+  margin-left: auto;
+  align-items: flex-end;
+}
+
+.msg__meta {
+  color: var(--sjw-ink-faint);
+  font-size: 11px;
+  margin-bottom: 3px;
+}
+
+.msg__bubble {
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--sjw-surface);
+  border: 1px solid var(--sjw-line);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.msg--agent .msg__bubble {
+  background: var(--sjw-accent);
+  border-color: var(--sjw-accent);
+  color: #fff;
+}
+
+/* --- composers ---------------------------------------------------------- */
+
+.composers {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px 14px;
+  border-top: 1px solid var(--sjw-line);
+  background: var(--sjw-surface);
+}
+
+.composer__label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+  color: var(--sjw-ink-muted);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.tag {
+  padding: 1px 6px;
+  border-radius: 8px;
+  background: var(--sjw-bg);
+  color: var(--sjw-ink-faint);
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.composer__box {
+  position: relative;
+  border: 1px solid var(--sjw-line-strong);
+  border-radius: 8px;
+  background: var(--sjw-surface);
+}
+
+.composer__box:focus-within {
+  border-color: var(--sjw-accent);
+  box-shadow: 0 0 0 2px var(--sjw-accent-soft);
+}
+
+.composer__editor,
+.composer__textarea {
+  display: block;
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: 15px;
+  line-height: 1.5;
+  overflow-y: auto;
+  outline: none;
+}
+
+.composer__editor {
+  min-height: 96px;
+  max-height: 180px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.composer__editor p {
+  margin: 0;
+}
+
+.composer__textarea {
+  min-height: 64px;
+  max-height: 140px;
+  resize: vertical;
+}
+
+.composer__placeholder {
+  position: absolute;
+  top: 10px;
+  left: 12px;
+  color: var(--sjw-ink-faint);
+  font-size: 15px;
+  line-height: 1.5;
+  pointer-events: none;
+}
+
+.composer__placeholder.is-hidden {
+  display: none;
+}
+
+.composers__hint {
+  margin: 0;
+  color: var(--sjw-ink-faint);
+  font-size: 12px;
+}
+
+/* --- sidebar ------------------------------------------------------------ */
+
+.sidebar {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px;
+  border-left: 1px solid var(--sjw-line);
+  background: var(--sjw-surface);
+}
+
+.panel + .panel {
+  margin-top: 20px;
+  padding-top: 20px;
+  border-top: 1px solid var(--sjw-line);
+}
+
+.panel__title {
+  margin: 0 0 10px;
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--sjw-ink-muted);
+}
+
+.panel__subtitle {
+  margin: 14px 0 6px;
+  font-size: 13px;
+}
+
+.panel__note {
+  margin: 10px 0 0;
+  color: var(--sjw-ink-muted);
+  font-size: 12px;
+}
+
+.panel__list {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--sjw-ink-muted);
+  font-size: 12px;
+}
+
+.panel__list li + li {
+  margin-top: 6px;
+}
+
+.control {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+  cursor: pointer;
+}
+
+.control input {
+  margin-top: 2px;
+  flex: 0 0 auto;
+}
+
+.control__text {
+  font-weight: 600;
+}
+
+.control__text small {
+  display: block;
+  margin-top: 2px;
+  color: var(--sjw-ink-muted);
+  font-weight: 400;
+  font-size: 12px;
+}
+
+.btn {
+  padding: 7px 12px;
+  border: 1px solid var(--sjw-line-strong);
+  border-radius: 6px;
+  background: var(--sjw-surface-alt);
+  color: var(--sjw-ink);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn:hover {
+  background: var(--sjw-accent-soft);
+  border-color: var(--sjw-accent);
+}
+
+.btn:active {
+  transform: translateY(1px);
+}
+
+#standalone-controls:empty {
+  display: none;
+}
+
+/* --- narrow windows ----------------------------------------------------- */
+
+@media (max-width: 900px) {
+  .app {
+    height: auto;
+    min-height: 100vh;
+  }
+
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .history {
+    max-height: 45vh;
+  }
+
+  .sidebar {
+    border-left: 0;
+    border-top: 1px solid var(--sjw-line);
+  }
+}

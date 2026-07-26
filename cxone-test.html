@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SJ Wizard - CXone test harness</title>
+  </head>
+  <body>
+    <div class="app">
+      <header class="topbar">
+        <div class="topbar__brand">
+          <span class="topbar__logo">SJ</span>
+          <span class="topbar__title"
+            >Agent Workspace <em>local test harness</em></span
+          >
+        </div>
+        <div class="topbar__tools">
+          <input
+            id="contact-lookup"
+            class="topbar__search"
+            type="text"
+            placeholder="Sök kund eller bokning"
+          />
+          <span class="topbar__agent">Daniel K. · Online</span>
+        </div>
+      </header>
+
+      <div class="layout">
+        <main class="conversation">
+          <div class="conversation__header">
+            <div>
+              <div class="conversation__title">Anna Lindqvist</div>
+              <div class="conversation__meta">
+                Chatt · Ärende #48213 · Väntetid 00:42
+              </div>
+            </div>
+            <div class="conversation__badges">
+              <span class="badge">Aktiv</span>
+              <span class="badge badge--muted">SJ Kundservice</span>
+            </div>
+          </div>
+
+          <div id="message-history" class="history"></div>
+
+          <div class="composers">
+            <section class="composer">
+              <div class="composer__label">
+                Lexical composer
+                <span class="tag">primary · contenteditable</span>
+              </div>
+              <div class="composer__box" id="lexical-host">
+                <div class="composer__placeholder" id="lexical-placeholder">
+                  Skriv till kunden…
+                </div>
+                <!-- the contenteditable is created by src/harness/cxone-test.ts -->
+              </div>
+            </section>
+
+            <section class="composer">
+              <div class="composer__label">
+                Textarea composer <span class="tag">secondary · fallback</span>
+              </div>
+              <div class="composer__box">
+                <textarea
+                  id="composer-secondary"
+                  class="composer__textarea"
+                  placeholder="Skriv till kunden…"
+                ></textarea>
+              </div>
+            </section>
+
+            <p class="composers__hint" id="composer-hint"></p>
+          </div>
+        </main>
+
+        <aside class="sidebar">
+          <section class="panel">
+            <h2 class="panel__title">Harness controls</h2>
+
+            <label class="control">
+              <input type="checkbox" id="toggle-strip-hints" />
+              <span class="control__text">
+                Strip hint attributes
+                <small
+                  >Removes <code>aria-label</code> and
+                  <code>data-testid</code> from both composers, so the content
+                  script has to fall back to size-based discovery.</small
+                >
+              </span>
+            </label>
+
+            <label class="control">
+              <input type="checkbox" id="toggle-enter-sends" />
+              <span class="control__text">
+                Enter sends
+                <small
+                  >Plain Enter clears the composer the way CXone sends a
+                  message. Shift+Enter always makes a new line.</small
+                >
+              </span>
+            </label>
+
+            <button type="button" id="btn-remount" class="btn">
+              Remount composer
+            </button>
+            <p class="panel__note">
+              Destroys the Lexical editor node and builds a fresh one, the way
+              CXone does when the agent swaps contacts. The content script has
+              to re-attach.
+            </p>
+          </section>
+
+          <section class="panel">
+            <h2 class="panel__title">Standalone mode</h2>
+            <div id="standalone-controls"></div>
+            <p class="panel__note">
+              Empty on purpose: the autocomplete controller renders its
+              "run without the extension" button into
+              <code>#standalone-controls</code>.
+            </p>
+          </section>
+
+          <section class="panel">
+            <h2 class="panel__title">What this is</h2>
+            <p class="panel__note">
+              A local stand-in for the NICE CXone agent chat composer: the same
+              substrate (a vanilla Lexical contenteditable), the same shape (a
+              scrollable history with a docked composer). It exists so the
+              ghost-text autocomplete can be built and tested without access to
+              CXone itself.
+            </p>
+            <h3 class="panel__subtitle">Run the extension against this page</h3>
+            <ol class="panel__list">
+              <li>
+                <code>npm run build</code>, then load the <code>dist/</code>
+                folder at <code>chrome://extensions</code> (Developer mode →
+                Load unpacked).
+              </li>
+              <li>
+                Open this page over <strong>http://localhost</strong>:
+                <code>npm run dev</code> →
+                <code>http://localhost:5173/cxone-test.html</code>, or
+                <code>npm run preview</code> →
+                <code>http://localhost:4173/cxone-test.html</code>. The manifest
+                matches <code>http://localhost/*</code>, which covers any port,
+                but not <code>file://</code> and not <code>https://</code>.
+              </li>
+              <li>
+                After every rebuild press Reload on the extension card, then
+                reload this page.
+              </li>
+            </ol>
+            <p class="panel__note">
+              From the console:
+              <code>window.__sjwHarness.getComposerEl()</code> and
+              <code>window.__sjwHarness.remount()</code>.
+            </p>
+          </section>
+        </aside>
+      </div>
+    </div>
+
+    <script type="module" src="/src/harness/cxone-test.ts"></script>
+  </body>
+</html>
