@@ -253,8 +253,11 @@ export function initAutocomplete(provider: CorpusProvider): () => void {
       return;
     }
     // The matcher enforces the minimum window length and returns null below it.
-    const hit = match(index, context.windows.strict);
-    if (!hit) {
+    const hit = match(index, context.windows);
+    // Trigger matches are indexed and ranked but not yet offered: accepting one
+    // replaces typed text, which needs the display and insert work that comes
+    // with them. Until then they read exactly like no match at all.
+    if (!hit || hit.kind === "trigger") {
       idle();
       return;
     }

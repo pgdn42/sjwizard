@@ -52,6 +52,11 @@ export async function mirrorChatTemplates(
       contentSE: t.contentSE ?? "",
       labelEN: t.labelEN ?? "",
       contentEN: t.contentEN ?? "",
+      // The panel cannot set these yet; the fields are written all the same, so
+      // the payload keeps its contract and the reader has nothing to default.
+      completeWhole: false,
+      triggersSE: [],
+      triggersEN: [],
     }));
 
   const payload: ChatTemplateMirror = {

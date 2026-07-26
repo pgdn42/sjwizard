@@ -11,6 +11,12 @@ export interface MirrorTemplate {
   contentSE: string;
   labelEN: string;
   contentEN: string;
+  /** Tab offers the whole remaining template at once instead of one sentence. */
+  completeWhole: boolean;
+  /** Short codes that offer this template's Swedish content when typed alone. */
+  triggersSE: string[];
+  /** The same, for the English content. */
+  triggersEN: string[];
 }
 
 export interface ChatTemplateMirror {
@@ -43,6 +49,8 @@ export interface Segment {
 
 /** A segment plus the normalized form the matcher compares against. */
 export interface IndexedSegment extends Segment {
+  /** Its template's flag, copied here so a hit can read it without a lookup. */
+  completeWhole: boolean;
   /** `text` lowercased, with every whitespace run collapsed to one space. */
   norm: string;
   /**
@@ -55,9 +63,31 @@ export interface IndexedSegment extends Segment {
   anchorNorms: number[];
 }
 
+/** One trigger keyword, ready to be compared against a match window. */
+export interface TriggerEntry {
+  /** The trigger lowercased, trimmed, and with whitespace runs collapsed. */
+  norm: string;
+  templateId: string;
+  language: Lang;
+  /** Index of the template in the mirror - the tie-breaker within the tier. */
+  templateIndex: number;
+  /** The whole template content for `language`: what this trigger offers. */
+  content: string;
+  /** Last segment index of (template, language), so nothing chains after it. */
+  lastSegmentIndex: number;
+}
+
 export interface CorpusIndex {
   segments: IndexedSegment[];
+  /** In ranking order: template order, then SE before EN. */
+  triggers: TriggerEntry[];
 }
+
+/**
+ * What a match does to the text in the composer. A continuation is appended at
+ * the caret; a trigger replaces the code the agent typed to summon it.
+ */
+export type MatchKind = "continuation" | "trigger";
 
 export interface Match {
   /** The untyped remainder, sliced from the segment's original text. */
@@ -65,6 +95,13 @@ export interface Match {
   templateId: string;
   language: Lang;
   segmentIndex: number;
+  kind: MatchKind;
+  /**
+   * Characters immediately before the caret that accepting has to replace -
+   * the matched window's own length, leading whitespace excluded. Always 0 for
+   * a continuation, which only ever adds text.
+   */
+  replaceLength: number;
 }
 
 export interface NextSegment {

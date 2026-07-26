@@ -43,21 +43,39 @@ function changeEvent(): chrome.storage.StorageChangedEvent | null {
  * Shape check for whatever comes back out of storage. The panel guarantees the
  * contract, but a half-written or stale payload must not take the content
  * script down, so anything unexpected reads as "no corpus".
+ *
+ * The v2 metadata is defaulted rather than demanded: a payload written before
+ * those fields existed stays fully readable, and a template is never dropped
+ * over metadata - the worst a broken field can do is turn its own feature off.
+ * Exported for its unit tests; `storageProvider` is its only caller.
  */
-function asMirror(value: unknown): ChatTemplateMirror | null {
+export function asMirror(value: unknown): ChatTemplateMirror | null {
   if (!value || typeof value !== "object") return null;
   const candidate = value as Partial<ChatTemplateMirror>;
   if (!Array.isArray(candidate.templates)) return null;
   return {
     updatedAt: typeof candidate.updatedAt === "string" ? candidate.updatedAt : "",
-    templates: candidate.templates.filter(
-      (template) =>
-        !!template &&
-        typeof template.id === "string" &&
-        typeof template.contentSE === "string" &&
-        typeof template.contentEN === "string"
-    ),
+    templates: candidate.templates
+      .filter(
+        (template) =>
+          !!template &&
+          typeof template.id === "string" &&
+          typeof template.contentSE === "string" &&
+          typeof template.contentEN === "string"
+      )
+      .map((template) => ({
+        ...template,
+        completeWhole: template.completeWhole === true,
+        triggersSE: stringsOnly(template.triggersSE),
+        triggersEN: stringsOnly(template.triggersEN),
+      })),
   };
+}
+
+/** A trigger list from storage: the strings in it, and nothing else. */
+function stringsOnly(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((entry): entry is string => typeof entry === "string");
 }
 
 function subscribe(key: string, callback: (value: unknown) => void): () => void {
@@ -152,6 +170,9 @@ export const SAMPLE_MIRROR: ChatTemplateMirror = {
       labelEN: "Ask for booking number",
       contentEN:
         "Hi, you are chatting with Daniel. Could I have your booking number, it usually starts with W and consists of 8 letters and numbers? Thank you.",
+      completeWhole: false,
+      triggersSE: [],
+      triggersEN: [],
     },
     {
       id: "sample-delay-compensation",
@@ -161,6 +182,9 @@ export const SAMPLE_MIRROR: ChatTemplateMirror = {
       labelEN: "Delay compensation",
       contentEN:
         "Thank you for waiting!\nI can see that the train was delayed more than 20 minutes, so you are entitled to compensation.\nI am registering the case now and you will get an answer within 5-10 working days.\nThe refund goes back to the same card that was used for the purchase.",
+      completeWhole: false,
+      triggersSE: [],
+      triggersEN: [],
     },
     {
       id: "sample-extra-costs",
@@ -170,6 +194,9 @@ export const SAMPLE_MIRROR: ChatTemplateMirror = {
       labelEN: "Extra costs and receipt",
       contentEN:
         "Do you still have the receipt?\nExtra costs can be refunded when there was no other way for you to get home.\nUpload the receipt in the form and we will look at it together with the delay compensation.",
+      completeWhole: false,
+      triggersSE: [],
+      triggersEN: [],
     },
   ],
 };
