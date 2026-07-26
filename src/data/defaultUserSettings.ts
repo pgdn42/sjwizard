@@ -1,5 +1,14 @@
 // src/data/defaultUserSettings.ts
-import type { UserSettings } from "../App";
+import type { UserSettings, ModuleLayout } from "../types";
+
+const defaultLayout: ModuleLayout[] = [
+  { id: "ersattning", isCollapsed: false },
+  { id: "merkostnader", isCollapsed: false },
+  { id: "chat", isCollapsed: false, width: "300px", height: "400px" },
+  { id: "ticket", isCollapsed: false },
+  { id: "templates", isCollapsed: false },
+  { id: "notes", isCollapsed: false },
+];
 
 export const defaultUserSettings: UserSettings = {
   copyConfig: {
@@ -51,6 +60,16 @@ export const defaultUserSettings: UserSettings = {
         template: "{notes.notesContent}"
       },
     ],
-    train: [],
   },
+  savedLayouts: {
+    "1": defaultLayout,
+    "2": defaultLayout,
+    "3": defaultLayout,
+  },
+  layoutNames: {
+    "1": "1",
+    "2": "2",
+    "3": "3",
+  },
+  activeLayoutId: "1",
 };

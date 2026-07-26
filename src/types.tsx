@@ -35,11 +35,21 @@ export interface FormData {
     extraNote: string;
     notesContent: string;
   };
-  train: {};
+}
+
+export interface ModuleLayout {
+  id: string;
+  isCollapsed?: boolean;
+  width?: string | number;
+  height?: string | number;
 }
 
 export interface UserSettings {
   copyConfig: CopyConfig;
+  savedLayouts: Record<string, ModuleLayout[]>;
+  layoutNames?: Record<string, string>; // User-defined names for layouts
+  activeLayoutId: string;
+  chatTemplateOrder?: string[]; // Per-user ordering of chat templates (template ids)
 }
 
 export interface CustomButton {
