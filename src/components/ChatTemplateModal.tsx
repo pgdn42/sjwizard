@@ -1,11 +1,12 @@
 import { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
 import type { ChatTemplateData } from "../types";
-import { 
-  addDocument, 
-  updateDocument, 
-  deleteDocument 
+import {
+  addDocument,
+  updateDocument,
+  deleteDocument
 } from "../services/firestoreService"; // Using your service
+import { parseTriggers } from "../utils/triggerParse";
 
 interface ChatTemplateModalProps {
   isOpen: boolean;
@@ -27,11 +28,29 @@ export function ChatTemplateModal({
     contentEN: "",
     visibility: "private",
     ownerId: userId,
+    completeWhole: false,
+    triggersSE: [],
+    triggersEN: [],
   });
+
+  // The two trigger fields stay raw text while the modal is open, so typing a
+  // comma does not reshape the list under the caret. They are parsed into the
+  // stored arrays once, on save.
+  const [triggersSEText, setTriggersSEText] = useState("");
+  const [triggersENText, setTriggersENText] = useState("");
 
   useEffect(() => {
     if (templateToEdit) {
-      setFormData(templateToEdit);
+      setFormData({
+        ...templateToEdit,
+        // Templates saved before the autocomplete metadata existed lack these
+        // fields, and a controlled input must never be handed undefined.
+        completeWhole: templateToEdit.completeWhole ?? false,
+        triggersSE: templateToEdit.triggersSE ?? [],
+        triggersEN: templateToEdit.triggersEN ?? [],
+      });
+      setTriggersSEText((templateToEdit.triggersSE ?? []).join(", "));
+      setTriggersENText((templateToEdit.triggersEN ?? []).join(", "));
     } else {
       setFormData({
         labelSE: "",
@@ -40,7 +59,12 @@ export function ChatTemplateModal({
         contentEN: "",
         visibility: "private",
         ownerId: userId,
+        completeWhole: false,
+        triggersSE: [],
+        triggersEN: [],
       });
+      setTriggersSEText("");
+      setTriggersENText("");
     }
   }, [templateToEdit, userId, isOpen]);
 
@@ -54,12 +78,21 @@ export function ChatTemplateModal({
       return;
     }
 
+    // The trigger fields are free text until this point: they are cleaned once,
+    // on the way to the doc, so every reader downstream - mirror, matcher, this
+    // modal reopened - gets a list that is already normalized.
+    const payload: ChatTemplateData = {
+      ...formData,
+      triggersSE: parseTriggers(triggersSEText),
+      triggersEN: parseTriggers(triggersENText),
+    };
+
     try {
       if (templateToEdit && templateToEdit.id) {
-        await updateDocument("chatTemplates", templateToEdit.id, formData);
+        await updateDocument("chatTemplates", templateToEdit.id, payload);
       } else {
         await addDocument("chatTemplates", {
-          ...formData,
+          ...payload,
           createdAt: new Date().toISOString(),
         });
       }
@@ -115,7 +148,14 @@ export function ChatTemplateModal({
                value={formData.contentSE}
                onChange={(e) => handleChange("contentSE", e.target.value)}
                disabled={!isOwner}
-               style={{fontFamily: 'monospace'}}
+               style={{fontFamily: 'monospace', marginBottom: '10px'}}
+             />
+             <input
+               type="text"
+               placeholder="Triggers, kommaseparerade (t.ex. 'bok, boknr')"
+               value={triggersSEText}
+               onChange={(e) => setTriggersSEText(e.target.value)}
+               disabled={!isOwner}
              />
           </div>
 
@@ -135,9 +175,27 @@ export function ChatTemplateModal({
                value={formData.contentEN}
                onChange={(e) => handleChange("contentEN", e.target.value)}
                disabled={!isOwner}
-               style={{fontFamily: 'monospace'}}
+               style={{fontFamily: 'monospace', marginBottom: '10px'}}
+             />
+             <input
+               type="text"
+               placeholder="Triggers, comma-separated (e.g., 'book, bookingno')"
+               value={triggersENText}
+               onChange={(e) => setTriggersENText(e.target.value)}
+               disabled={!isOwner}
              />
           </div>
+
+          <label style={{display:'flex', alignItems:'center', gap:'8px', cursor: isOwner ? 'pointer' : 'default'}}>
+            <input
+              type="checkbox"
+              checked={formData.completeWhole ?? false}
+              onChange={(e) => setFormData((prev) => ({ ...prev, completeWhole: e.target.checked }))}
+              disabled={!isOwner}
+              style={{width:'auto', margin:0}}
+            />
+            Complete whole template on Tab
+          </label>
         </div>
 
         <div className="modal-actions">

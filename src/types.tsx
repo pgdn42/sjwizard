@@ -69,6 +69,14 @@ export interface ChatTemplateData {
   visibility: "private" | "public";
   ownerId: string;
   createdAt?: string;
+  // Autocomplete metadata. Optional because Firestore docs created before the
+  // feature existed simply lack the fields; every reader coalesces them.
+  /** Tab offers the whole remaining template at once instead of one sentence. */
+  completeWhole?: boolean;
+  /** Short codes that offer this template's Swedish content when typed alone. */
+  triggersSE?: string[];
+  /** The same, for the English content. */
+  triggersEN?: string[];
 }
 
 export type ModuleCopyConfig = CustomButton[];
