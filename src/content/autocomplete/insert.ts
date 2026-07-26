@@ -1,10 +1,15 @@
 // Writing text into an editor the extension does not own.
 //
-// Both primitives below are lifted verbatim from the original cxone.ts
-// insertion path: they were tuned against the real CXone reply box, so they
-// stay exactly as they were. The only change is the seam - the caller passes
-// the element and decides about focus, because the autocomplete inserts into
-// the element the user is already typing in and must not steal focus.
+// The insertion itself is lifted verbatim from the original cxone.ts path: it
+// was tuned against the real CXone reply box, so with `replaceCharsBefore` left
+// at 0 it still does exactly what it always did. Two things were added around
+// it - the seam (the caller passes the element and decides about focus, because
+// the autocomplete inserts into the element the user is already typing in and
+// must not steal focus), and the ability to swallow the characters in front of
+// the caret, which is how a typed trigger code turns into the text it stands
+// for.
+
+import { lineRunsBeforeCaret } from "./caret";
 
 // React ignores direct .value assignment; go through the native setter and
 // fire an input event so the controlled component picks the change up.
@@ -26,21 +31,99 @@ const setNativeValue = (
 };
 
 /**
- * Inserts `text` at `el`'s caret, replacing the selection if there is one.
- * Does NOT focus the element - the caller decides. Returns false when the
- * element is not an editable this module knows how to write to.
+ * The value and caret an input ends up with: `text` takes the place of the
+ * selection plus the `replaceCharsBefore` characters in front of it, clamped
+ * to the start of the field. Split out from the DOM work so the arithmetic can
+ * be tested without a browser.
  */
-export const insertTextAtCaret = (el: HTMLElement, text: string): boolean => {
+export const spliceValue = (
+  value: string,
+  selectionStart: number,
+  selectionEnd: number,
+  text: string,
+  replaceCharsBefore: number
+): { value: string; caret: number } => {
+  const start = Math.max(0, selectionStart - replaceCharsBefore);
+  return {
+    value: value.slice(0, start) + text + value.slice(selectionEnd),
+    caret: start + text.length,
+  };
+};
+
+/**
+ * Selects the `count` characters in front of the collapsed caret inside `el`,
+ * so that whatever is written next replaces them. False when there is no
+ * usable caret in `el`, or when its line does not hold that many characters -
+ * refusing rather than shortening the span on purpose, because a partial
+ * replace would leave half a trigger code behind in a live customer message,
+ * and writing nothing at all is the safer failure.
+ */
+const selectBeforeCaret = (el: HTMLElement, count: number): boolean => {
+  const selection = window.getSelection();
+  if (!selection || !selection.isCollapsed || selection.rangeCount === 0) {
+    return false;
+  }
+  const caret = selection.getRangeAt(0);
+  if (!el.contains(caret.startContainer)) return false;
+
+  // Take the characters off the end of the line's text nodes, newest first,
+  // until `count` of them are covered.
+  const runs = lineRunsBeforeCaret(el, caret.startContainer, caret.startOffset);
+  let remaining = count;
+  let index = runs.length - 1;
+  while (index >= 0 && runs[index].length < remaining) {
+    remaining -= runs[index].length;
+    index -= 1;
+  }
+  if (index < 0) return false;
+
+  const range = document.createRange();
+  range.setStart(runs[index].node, runs[index].length - remaining);
+  range.setEnd(caret.startContainer, caret.startOffset);
+  selection.removeAllRanges();
+  selection.addRange(range);
+
+  // Lexical keeps its own selection and only re-reads the DOM's on certain
+  // events - selectionchange and beforeinput among them, a paste not. The
+  // browser does fire selectionchange for the range just set, but not until
+  // this task ends, which is long after the paste below has been handled
+  // against the old, still collapsed selection - the trigger survives and the
+  // text lands next to it. Firing the event by hand hands Lexical the range now
+  // instead of in a moment; every other editor either ignores it or learns the
+  // same true thing one tick early.
+  document.dispatchEvent(new Event("selectionchange"));
+  return true;
+};
+
+/**
+ * Inserts `text` at `el`'s caret, replacing the selection if there is one, and
+ * the `replaceCharsBefore` characters in front of it as well. Does NOT focus
+ * the element - the caller decides. Returns false when the element is not an
+ * editable this module knows how to write to, or when the characters to
+ * replace could not be reached.
+ */
+export const insertTextAtCaret = (
+  el: HTMLElement,
+  text: string,
+  replaceCharsBefore = 0
+): boolean => {
   if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) {
     const start = el.selectionStart ?? el.value.length;
     const end = el.selectionEnd ?? el.value.length;
-    setNativeValue(el, el.value.slice(0, start) + text + el.value.slice(end));
-    const caret = start + text.length;
-    el.setSelectionRange(caret, caret);
+    const spliced = spliceValue(el.value, start, end, text, replaceCharsBefore);
+    setNativeValue(el, spliced.value);
+    el.setSelectionRange(spliced.caret, spliced.caret);
     return true;
   }
 
   if (el.isContentEditable) {
+    // Selecting the characters to replace is the whole trick: both paths below
+    // overwrite a selection, so the trigger the agent typed leaves in the same
+    // edit that brings the text in - one undo step, and no moment where the
+    // composer holds both.
+    if (replaceCharsBefore > 0 && !selectBeforeCaret(el, replaceCharsBefore)) {
+      return false;
+    }
     const normalized = text.replace(/\r\n?/g, "\n");
     // The CXone reply box is a Lexical editor. Lexical mangles multi-line
     // execCommand inserts (newlines stripped, first line sometimes dropped by

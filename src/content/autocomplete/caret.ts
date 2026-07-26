@@ -194,6 +194,58 @@ function splitLine(
   return { before: before.join(""), after: after.join("") };
 }
 
+/** A text node on the caret's own line, and how many of its characters lie
+ *  before the caret - its full length, except in the node holding the caret. */
+export interface TextRun {
+  node: Text;
+  length: number;
+}
+
+/**
+ * The text nodes between the start of the caret's visual line and the caret
+ * itself, in document order. A `<br>` or a nested block start before the caret
+ * clears what was collected, so the runs never reach back across a newline -
+ * which is what lets a caller walk characters backwards without leaving the
+ * line the caret is on.
+ */
+export function lineRunsBeforeCaret(
+  root: HTMLElement,
+  caretNode: Node,
+  caretOffset: number
+): TextRun[] {
+  const point = document.createRange();
+  point.setStart(caretNode, caretOffset);
+  point.collapse(true);
+
+  let runs: TextRun[] = [];
+  const walker = document.createTreeWalker(
+    blockAncestor(caretNode, root),
+    NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT
+  );
+
+  let node = walker.nextNode();
+  while (node) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      if (node === caretNode) {
+        runs.push({ node: node as Text, length: caretOffset });
+        break;
+      }
+      // Document order: the first node that is not before the caret means
+      // every node left is behind it too.
+      if (!startsBeforeCaret(point, node)) break;
+      runs.push({ node: node as Text, length: (node.nodeValue ?? "").length });
+    } else {
+      const tag = (node as Element).tagName;
+      if (tag === "BR" || BLOCK_TAGS.has(tag)) {
+        if (!startsBeforeCaret(point, node)) break;
+        runs = [];
+      }
+    }
+    node = walker.nextNode();
+  }
+  return runs;
+}
+
 /** True when `node` starts strictly before the caret point. */
 function startsBeforeCaret(point: Range, node: Node): boolean {
   try {

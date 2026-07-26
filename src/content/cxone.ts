@@ -74,6 +74,31 @@ const insertText = (text: string): boolean => {
 };
 
 /**
+ * Hands the replace-capable insert to the local harness so it can be driven by
+ * hand: what Lexical does with a selection the extension made, rather than the
+ * user, is the one thing about it that no unit test can answer. Same localhost
+ * condition as the sample corpus below, so it exists on the harness page and
+ * nowhere near a real conversation.
+ *
+ * Only reachable when the harness loads the built script itself ("Enable
+ * standalone ghost"): the copy the extension injects runs in an isolated world
+ * whose window the page cannot see.
+ *
+ *   __sjwInsertProbe("God morgon", 3)  // swallows the 3 chars before the caret
+ */
+if (location.hostname === "localhost") {
+  const global = window as unknown as Record<string, unknown>;
+  global.__sjwInsertProbe = (text: string, replaceCharsBefore = 0): boolean => {
+    const el = findChatInput();
+    if (!el) return false;
+    // Only when it is not already the focused element: refocusing a composer
+    // is a good way to lose the very caret the probe is about to replace from.
+    if (document.activeElement !== el) el.focus();
+    return insertTextAtCaret(el, text, replaceCharsBefore);
+  };
+}
+
+/**
  * Both copies of this script can end up on the same localhost page: the one
  * the extension injects and the one the harness loads by script tag. They live
  * in different JavaScript worlds, so a window flag alone cannot see the other -
