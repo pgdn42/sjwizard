@@ -1,4 +1,19 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
+import {
+  DndContext,
+  closestCenter,
+  KeyboardSensor,
+  PointerSensor,
+  useSensor,
+  useSensors,
+} from "@dnd-kit/core";
+import type { DragEndEvent } from "@dnd-kit/core";
+import {
+  arrayMove,
+  SortableContext,
+  sortableKeyboardCoordinates,
+  rectSortingStrategy,
+} from "@dnd-kit/sortable";
 import { onAuthStateChanged, signOut, type User } from "firebase/auth";
 import { auth } from "./services/firebase";
 import { ErsattningVidForsening } from "./components/ErsattningVidForsening";
@@ -8,12 +23,13 @@ import { Templates } from "./components/Templates";
 import { Ticket } from "./components/Ticket";
 import { ChatModule } from "./components/ChatModule"; 
 import { SettingsModal } from "./components/SettingsModal";
+import { ModuleWrapper } from "./components/ModuleWrapper";
 import type {
   FormData,
-  CopyConfig,
   ErsattningData,
   MerkostnadData,
   ChatTemplateData,
+  UserSettings,
 } from "./types";
 import {
   onCollectionUpdate,
@@ -22,6 +38,8 @@ import {
   updateUserSettings,
 } from "./services/firestoreService";
 import { replaceTemplateVariables } from "./utils";
+import { sortChatTemplates } from "./utils/chatTemplateSort";
+import { mirrorChatTemplates } from "./sync/autocompleteBridge";
 import "./components/modules.css";
 import TrashcanIcon from "./assets/trashcanIcon";
 import SettingsIcon from "./assets/settingsIcon";
@@ -52,9 +70,6 @@ interface TemplateOption {
   label: string;
 }
 
-export interface UserSettings {
-  copyConfig: CopyConfig;
-}
 
 // --- Helper to get today's date and time in YYYY-MM-DDTHH:MM format ---
 const getTodayString = () => {
@@ -90,8 +105,7 @@ const initialFormData: FormData = {
     newBookingNumber: "",
     extraNote: "",
     notesContent: "",
-  },
-  train: {},
+  }
 };
 
 function App() {
@@ -106,6 +120,133 @@ function App() {
   const [chatTemplates, setChatTemplates] = useState<ChatTemplateData[]>([]);
   
   const [isExtractionEnabled, setExtractionEnabled] = useState(false);
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, {
+      activationConstraint: {
+        distance: 5,
+      },
+    }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
+    })
+  );
+
+  const [flashSave, setFlashSave] = useState(false);
+  const layoutTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+
+  const [editingLayoutId, setEditingLayoutId] = useState<string | null>(null);
+  const [editingLayoutName, setEditingLayoutName] = useState<string>("");
+  const [isAddModuleModalOpen, setIsAddModuleModalOpen] = useState(false);
+
+  const activeLayoutId = userSettings.activeLayoutId || "1";
+  const savedLayouts = userSettings.savedLayouts || defaultUserSettings.savedLayouts;
+  const layout = savedLayouts[activeLayoutId] || defaultUserSettings.savedLayouts["1"];
+
+  const ALL_MODULES = ["chat", "templates", "ersattning", "merkostnader", "notes", "ticket"];
+  const missingModules = ALL_MODULES.filter(id => !layout.some(m => m.id === id));
+  
+  const titleMap: Record<string, string> = {
+    chat: "Chat Templates",
+    templates: "Templates",
+    ersattning: "Ersättning vid försening",
+    merkostnader: "Merkostnader",
+    notes: "Noteringar",
+    ticket: "Biljett"
+  };
+
+  const handleLayoutChange = (newLayout: any[]) => {
+    const newSettings = {
+      ...userSettings,
+      savedLayouts: {
+        ...savedLayouts,
+        [activeLayoutId]: newLayout,
+      }
+    };
+    setUserSettings(newSettings); 
+
+    if (layoutTimeoutRef.current) clearTimeout(layoutTimeoutRef.current);
+    layoutTimeoutRef.current = setTimeout(() => {
+      if (currentUser) {
+        // Auto-save without triggering another local state update to prevent bouncing
+        import("./services/firestoreService").then(({ updateUserSettings }) => {
+            updateUserSettings(currentUser.uid, newSettings);
+        });
+      }
+      setFlashSave(true);
+      setTimeout(() => setFlashSave(false), 500);
+    }, 3000);
+  };
+
+  const handleRemoveModule = (moduleId: string) => {
+    const newLayout = layout.filter((m) => m.id !== moduleId);
+    handleLayoutChange(newLayout);
+  };
+
+  const handleSaveLayoutName = (id: string) => {
+    if (editingLayoutName.trim() === "") {
+        setEditingLayoutId(null);
+        return;
+    }
+    const newSettings = {
+      ...userSettings,
+      layoutNames: {
+        ...(userSettings.layoutNames || {}),
+        [id]: editingLayoutName.trim()
+      }
+    };
+    setUserSettings(newSettings);
+    if (currentUser) {
+      import("./services/firestoreService").then(({ updateUserSettings }) => {
+        updateUserSettings(currentUser.uid, newSettings);
+      });
+    }
+    setEditingLayoutId(null);
+  };
+
+  const handleAddModule = (moduleId: string) => {
+    const newLayout = [...layout, { id: moduleId, isCollapsed: false }];
+    handleLayoutChange(newLayout);
+    setIsAddModuleModalOpen(false);
+  };
+
+  const handleDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    if (active.id !== over?.id) {
+      const oldIndex = layout.findIndex((item) => item.id === active.id);
+      const newIndex = layout.findIndex((item) => item.id === over?.id);
+      const newLayout = arrayMove(layout, oldIndex, newIndex);
+      handleLayoutChange(newLayout);
+    }
+  };
+
+  const handleToggleCollapse = (id: string, collapsed: boolean) => {
+    const newLayout = layout.map(item => item.id === id ? { ...item, isCollapsed: collapsed } : item);
+    handleLayoutChange(newLayout);
+  };
+
+  const handleResizeEnd = (id: string, width: string, height: string) => {
+    const newLayout = layout.map(item => item.id === id ? { ...item, width, height } : item);
+    handleLayoutChange(newLayout);
+  };
+
+  const switchLayout = (id: string) => {
+    const newSettings = { ...userSettings, activeLayoutId: id };
+    setUserSettings(newSettings);
+    if (currentUser) {
+      import("./services/firestoreService").then(({ updateUserSettings }) => {
+          updateUserSettings(currentUser.uid, newSettings);
+      });
+    }
+  };
+
+  const handleChatOrderChange = (order: string[]) => {
+    const newSettings = { ...userSettings, chatTemplateOrder: order };
+    setUserSettings(newSettings);
+    if (currentUser) {
+      updateUserSettings(currentUser.uid, newSettings);
+    }
+  };
 
   // Effect to listen for auth state changes
   useEffect(() => {
@@ -319,6 +460,14 @@ function App() {
     return () => chrome.runtime.onMessage.removeListener(messageListener);
   }, []);
 
+  // Mirror the chat templates to chrome.storage (in panel display order) so the
+  // CXone autocomplete content script can read them.
+  useEffect(() => {
+    mirrorChatTemplates(
+      sortChatTemplates(chatTemplates, userSettings.chatTemplateOrder || [])
+    );
+  }, [chatTemplates, userSettings.chatTemplateOrder]);
+
   const templateOptions: TemplateOption[] = useMemo(() => {
     return allTemplates.map((template) => ({
       value: template.id,
@@ -461,103 +610,295 @@ function App() {
   return (
     <div className="app-container">
       <Toolbar>
-        <button
-          className="button-svg"
-          title="Settings"
-          onClick={() => setSettingsOpen(true)}
-        >
-          <SettingsIcon />
-        </button>
-        <button
-          className={`button-svg ${isExtractionEnabled ? "active" : ""}`}
-          title="Toggle Siebel Data Extraction"
-          onClick={toggleExtraction}
-        >
-          {isExtractionEnabled ? <MagicWandIconFilled /> : <MagicWandIcon />}
-        </button>
+        <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
           <button
-          className="button-svg"
-          title="Tågkarta"
-          onClick={() => window.open('/tågkarta.pdf', '', 'width=1350,height=1000,screenX=0,screenY=500')}
-        >
-          <MapIcon />
-        </button>
-        <button
-          className="button-svg"
-          title="Clear all fields"
-          onClick={() => handleClear()}
-        >
-          <TrashcanIcon />
-        </button>
+            className="button-svg"
+            title="Settings"
+            onClick={() => setSettingsOpen(true)}
+          >
+            <SettingsIcon />
+          </button>
+          
+          {/* Layout Badges */}
+          <div style={{ display: "flex", gap: "8px", padding: "0 8px", borderLeft: "1px solid var(--color-border)", borderRight: "1px solid var(--color-border)" }}>
+            {["1", "2", "3"].map((id) => {
+              const displayName = userSettings.layoutNames?.[id] || id;
+              const isEditing = editingLayoutId === id;
+
+              return (
+                <div key={id} style={{ position: "relative" }}>
+                  {isEditing ? (
+                    <input
+                      autoFocus
+                      className="input"
+                      style={{ width: "80px", height: "24px", fontSize: "12px", padding: "0 4px", borderRadius: "12px" }}
+                      value={editingLayoutName}
+                      onChange={(e) => setEditingLayoutName(e.target.value)}
+                      onBlur={() => handleSaveLayoutName(id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') handleSaveLayoutName(id);
+                        if (e.key === 'Escape') setEditingLayoutId(null);
+                      }}
+                    />
+                  ) : (
+                    <button
+                      onClick={() => switchLayout(id)}
+                      style={{
+                        minWidth: "24px",
+                        padding: "0 8px",
+                        height: "24px",
+                        borderRadius: "12px",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        border: "none",
+                        cursor: "pointer",
+                        fontWeight: "bold",
+                        fontSize: "12px",
+                        color: activeLayoutId === id ? "#fff" : "var(--color-placeholder)",
+                        backgroundColor: activeLayoutId === id 
+                          ? (flashSave ? "var(--color-success-light, #4caf50)" : "var(--color-primary)")
+                          : "var(--color-surface)",
+                        transition: "background-color 0.3s ease",
+                      }}
+                      title={`Layout ${displayName}`}
+                    >
+                      {displayName}
+                    </button>
+                  )}
+                  
+                  {!isEditing && (
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setEditingLayoutId(id);
+                        setEditingLayoutName(displayName);
+                      }}
+                      style={{
+                        position: "absolute",
+                        top: "-4px",
+                        right: "-4px",
+                        width: "14px",
+                        height: "14px",
+                        borderRadius: "7px",
+                        backgroundColor: "var(--color-containerbg2)",
+                        border: "1px solid var(--color-border)",
+                        color: "var(--color-primary)",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        fontSize: "8px",
+                        cursor: "pointer",
+                        zIndex: 10,
+                        padding: 0
+                      }}
+                      title="Edit Name"
+                    >
+                      &#x270E;
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          <button
+            className={`button-svg ${isExtractionEnabled ? "active" : ""}`}
+            title="Toggle Siebel Data Extraction"
+            onClick={toggleExtraction}
+          >
+            {isExtractionEnabled ? <MagicWandIconFilled /> : <MagicWandIcon />}
+          </button>
+          <button
+            className="button-svg"
+            title="Tågkarta"
+            onClick={() =>
+              chrome.windows.create({
+                url: chrome.runtime.getURL("tågkarta.pdf"),
+                type: "popup",
+                width: 1350,
+                height: 1000,
+                left: 0,
+                top: 500,
+              })
+            }
+          >
+            <MapIcon />
+          </button>
+          <button
+            className="button-svg"
+            title="Clear all fields"
+            onClick={() => handleClear()}
+          >
+            <TrashcanIcon />
+          </button>
+        </div>
       </Toolbar>
 
-      {/* Stacked Layout as requested */}
-      
-      {/* 1. Ersättning */}
-      <ErsattningVidForsening
-        data={formData}
-        onChange={(field, value) =>
-          handleDataChange("ersattning", field, value)
-        }
-        onSubCaseChange={handleSubCaseDataChange}
-        onDeleteSubCase={handleDeleteSubCase}
-        onClear={() => handleClear("ersattning")}
-        customButtons={userSettings.copyConfig.ersattning || []}
-        subCaseButtons={userSettings.copyConfig.ersattning_sub || []}
-      />
+      <DndContext
+        sensors={sensors}
+        collisionDetection={closestCenter}
+        onDragEnd={handleDragEnd}
+      >
+        <div style={{ display: "flex", flexWrap: "wrap", gap: "5px", justifyContent: "space-between" }}>
+          <SortableContext
+            items={layout.map((item) => item.id)}
+            strategy={rectSortingStrategy}
+          >
+            {layout.map((item) => {
+              let content = null;
+              switch (item.id) {
+                case "ersattning":
+                  content = (
+                    <ErsattningVidForsening
+                      data={formData}
+                      onChange={(field, value) =>
+                        handleDataChange("ersattning", field, value)
+                      }
+                      onSubCaseChange={handleSubCaseDataChange}
+                      onDeleteSubCase={handleDeleteSubCase}
+                      onClear={() => handleClear("ersattning")}
+                      customButtons={userSettings.copyConfig.ersattning || []}
+                      subCaseButtons={userSettings.copyConfig.ersattning_sub || []}
+                    />
+                  );
+                  break;
+                case "merkostnader":
+                  content = (
+                    <Merkostnader
+                      data={formData}
+                      onChange={(field, value) =>
+                        handleDataChange("merkostnader", field, value)
+                      }
+                      onClear={() => handleClear("merkostnader")}
+                      customButtons={userSettings.copyConfig.merkostnader || []}
+                      subCaseButtons={userSettings.copyConfig.merkostnader_sub || []}
+                      onSubCaseChange={handleMerkostnadSubCaseChange}
+                      onDeleteSubCase={handleDeleteMerkostnadSubCase}
+                    />
+                  );
+                  break;
+                case "chat":
+                  content = (
+                    <ChatModule
+                      chatTemplates={chatTemplates}
+                      userId={currentUser.uid}
+                      customButtons={userSettings.copyConfig.chat || []}
+                      formData={formData}
+                      templateOrder={userSettings.chatTemplateOrder || []}
+                      onOrderChange={handleChatOrderChange}
+                    />
+                  );
+                  break;
+                case "ticket":
+                  content = (
+                    <Ticket
+                      data={formData}
+                      onChange={(field, value) => handleDataChange("ticket", field, value)}
+                      onClear={() => handleClear("ticket")}
+                      customButtons={userSettings.copyConfig.ticket || []}
+                    />
+                  );
+                  break;
+                case "templates":
+                  content = (
+                    <Templates
+                      onSelectTemplate={handleTemplateSelect}
+                      allTemplates={allTemplates}
+                      templateOptions={templateOptions}
+                      userId={currentUser.uid}
+                      data={formData}
+                      customButtons={userSettings.copyConfig.templates || []}
+                    />
+                  );
+                  break;
+                case "notes":
+                  content = (
+                    <div className="notes-container">
+                      <Notes
+                        data={formData}
+                        onChange={(field, value) => handleDataChange("notes", field, value)}
+                        onClear={() => handleClear("notes")}
+                        customButtons={userSettings.copyConfig.notes || []}
+                      />
+                    </div>
+                  );
+                  break;
+                default:
+                  return null;
+              }
 
-      {/* 2. Merkostnader */}
-      <Merkostnader
-        data={formData}
-        onChange={(field, value) =>
-          handleDataChange("merkostnader", field, value)
-        }
-        onClear={() => handleClear("merkostnader")}
-        customButtons={userSettings.copyConfig.merkostnader || []}
-        subCaseButtons={userSettings.copyConfig.merkostnader_sub || []}
-        onSubCaseChange={handleMerkostnadSubCaseChange}
-        onDeleteSubCase={handleDeleteMerkostnadSubCase}
-      />
-
-      {/* 3. Chat (Left 65%) & Ticket (Right 35%) */}
-      <div className="chat-ticket-row">
-        <ChatModule 
-           chatTemplates={chatTemplates} 
-           userId={currentUser.uid}
-           customButtons={userSettings.copyConfig.chat || []}
-           formData={formData}
-        />
-        
-        <div className="ticket-container-wrapper">
-           <Ticket
-              data={formData}
-              onChange={(field, value) => handleDataChange("ticket", field, value)}
-              onClear={() => handleClear("ticket")}
-              customButtons={userSettings.copyConfig.ticket || []}
-           />
+              return (
+                <ModuleWrapper
+                  key={item.id}
+                  id={item.id}
+                  title={titleMap[item.id] || item.id}
+                  isCollapsed={item.isCollapsed}
+                  onToggleCollapse={handleToggleCollapse}
+                  width={item.width}
+                  height={item.height}
+                  onResizeEnd={handleResizeEnd}
+                  onRemove={handleRemoveModule}
+                >
+                  {content}
+                </ModuleWrapper>
+              );
+            })}
+          </SortableContext>
         </div>
-      </div>
+      </DndContext>
 
-      {/* 4. Templates */}
-      <Templates
-        // selectedTemplateId prop removed as it was unused and caused TS error
-        onSelectTemplate={handleTemplateSelect}
-        allTemplates={allTemplates}
-        templateOptions={templateOptions}
-        userId={currentUser.uid}
-        data={formData}
-        customButtons={userSettings.copyConfig.templates || []}
-      />
+      {missingModules.length > 0 && (
+        <button
+          onClick={() => setIsAddModuleModalOpen(true)}
+          style={{
+            width: "calc(100% - 20px)",
+            margin: "0 10px 10px 10px",
+            padding: "12px",
+            borderRadius: "var(--border-radius)",
+            backgroundColor: "rgba(255, 255, 255, 0.05)",
+            backdropFilter: "blur(10px)",
+            border: "1px dashed var(--color-border)",
+            color: "var(--color-primary)",
+            fontWeight: "bold",
+            fontSize: "14px",
+            cursor: "pointer",
+            transition: "background-color 0.2s"
+          }}
+          onMouseEnter={(e) => e.currentTarget.style.backgroundColor = "rgba(255, 255, 255, 0.1)"}
+          onMouseLeave={(e) => e.currentTarget.style.backgroundColor = "rgba(255, 255, 255, 0.05)"}
+        >
+          Add Modules +
+        </button>
+      )}
 
-      {/* 5. Notes */}
-      <div className="notes-container">
-        <Notes
-          data={formData}
-          onChange={(field, value) => handleDataChange("notes", field, value)}
-          onClear={() => handleClear("notes")}
-          customButtons={userSettings.copyConfig.notes || []}
-        />
-      </div>
+      {isAddModuleModalOpen && (
+        <div className="modal-overlay" onClick={() => setIsAddModuleModalOpen(false)}>
+          <div className="modal-content" onClick={(e) => e.stopPropagation()} style={{ maxWidth: "400px" }}>
+            <h2>Add Modules</h2>
+            <div style={{ display: "flex", flexDirection: "column", gap: "10px", marginTop: "20px" }}>
+              {missingModules.map(id => (
+                <button
+                  key={id}
+                  className="button"
+                  onClick={() => handleAddModule(id)}
+                  style={{ justifyContent: "flex-start", padding: "10px" }}
+                >
+                  + {titleMap[id] || id}
+                </button>
+              ))}
+              {missingModules.length === 0 && (
+                <p style={{ color: "var(--color-placeholder)" }}>All modules are already added to this layout.</p>
+              )}
+            </div>
+            <div className="modal-buttons" style={{ marginTop: "20px", justifyContent: "flex-end" }}>
+              <button className="button-secondary" onClick={() => setIsAddModuleModalOpen(false)}>
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <SettingsModal
         isOpen={isSettingsOpen}

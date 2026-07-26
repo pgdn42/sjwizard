@@ -1,8 +1,31 @@
 import { useState, useMemo, useEffect, useRef } from "react";
+import {
+  DndContext,
+  closestCenter,
+  PointerSensor,
+  useSensor,
+  useSensors,
+} from "@dnd-kit/core";
+import type { DragEndEvent } from "@dnd-kit/core";
+import {
+  SortableContext,
+  verticalListSortingStrategy,
+  useSortable,
+  arrayMove,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import type { ChatTemplateData, FormData, ModuleCopyConfig } from "../types";
 import PencilIcon from "../assets/PencilIcon";
+import CopyIcon from "../assets/copyIcon";
+import SendIcon from "../assets/sendIcon";
 import { ChatTemplateModal } from "./ChatTemplateModal";
 import { DynamicButtonRow } from "./DynamicButtonRow";
+import { MarqueeText } from "./MarqueeText";
+import { sortChatTemplates } from "../utils/chatTemplateSort";
+import {
+  getAutocompleteEnabled,
+  setAutocompleteEnabled as persistAutocompleteEnabled,
+} from "../sync/autocompleteBridge";
 
 // --- SVG Components for Flags ---
 const FlagSE = () => (
@@ -23,14 +46,83 @@ const FlagGB = () => (
   </svg>
 );
 
+type ClickMode = "copy" | "insert";
+const CLICK_MODE_KEY = "sjwizard-chat-click-mode";
+
+interface SortableChatRowProps {
+  id: string;
+  index: number;
+  isSelected: boolean;
+  dragDisabled: boolean;
+  onSelect: () => void;
+  children: React.ReactNode;
+}
+
+function SortableChatRow({
+  id,
+  index,
+  isSelected,
+  dragDisabled,
+  onSelect,
+  children,
+}: SortableChatRowProps) {
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id, disabled: dragDisabled });
+
+  const style: React.CSSProperties = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+    opacity: isDragging ? 0.6 : 1,
+    zIndex: isDragging ? 5 : undefined,
+    position: "relative",
+  };
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={style}
+      data-index={index}
+      className={`chat-template-row ${isSelected ? "selected-row" : ""}`}
+      onClick={onSelect}
+    >
+      {!dragDisabled && (
+        <span
+          className="chat-row-drag-handle"
+          title="Drag to reorder"
+          {...attributes}
+          {...listeners}
+        >
+          &#x22EE;&#x22EE;
+        </span>
+      )}
+      {children}
+    </div>
+  );
+}
+
 interface ChatModuleProps {
   chatTemplates: ChatTemplateData[];
   userId: string;
   customButtons?: ModuleCopyConfig;
   formData: FormData;
+  templateOrder?: string[];
+  onOrderChange?: (order: string[]) => void;
 }
 
-export function ChatModule({ chatTemplates, userId, customButtons = [], formData }: ChatModuleProps) {
+export function ChatModule({
+  chatTemplates,
+  userId,
+  customButtons = [],
+  formData,
+  templateOrder = [],
+  onOrderChange,
+}: ChatModuleProps) {
   const [searchText, setSearchText] = useState("");
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [templateToEdit, setTemplateToEdit] = useState<ChatTemplateData | null>(null);
@@ -38,22 +130,82 @@ export function ChatModule({ chatTemplates, userId, customButtons = [], formData
   // --- Navigation State ---
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [selectedLang, setSelectedLang] = useState<"SE" | "EN">("SE");
-  
+
+  // --- Click Mode (copy to clipboard vs insert into CXone chat) ---
+  const [clickMode, setClickMode] = useState<ClickMode>(() =>
+    localStorage.getItem(CLICK_MODE_KEY) === "insert" ? "insert" : "copy"
+  );
+
+  const toggleClickMode = () => {
+    const next: ClickMode = clickMode === "copy" ? "insert" : "copy";
+    setClickMode(next);
+    localStorage.setItem(CLICK_MODE_KEY, next);
+  };
+
+  // --- Autocomplete (CXone chat suggestions) on/off, persisted in chrome.storage ---
+  const [autocompleteEnabled, setAutocompleteEnabled] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    getAutocompleteEnabled().then((enabled) => {
+      if (!cancelled) setAutocompleteEnabled(enabled);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const toggleAutocomplete = () => {
+    const next = !autocompleteEnabled;
+    setAutocompleteEnabled(next);
+    persistAutocompleteEnabled(next);
+  };
+
   // Ref for auto-scrolling
   const listRef = useRef<HTMLDivElement>(null);
 
+  const sensors = useSensors(
+    useSensor(PointerSensor, {
+      activationConstraint: {
+        distance: 5,
+      },
+    })
+  );
+
+  // Apply the user's saved order; templates without a saved position go last,
+  // alphabetically (matches the old default sorting).
+  const orderedTemplates = useMemo(
+    () => sortChatTemplates(chatTemplates, templateOrder),
+    [chatTemplates, templateOrder]
+  );
+
   // Filter: Matches if search text is in EITHER Swedish OR English label
   const filteredTemplates = useMemo(() => {
-    return chatTemplates
-      .filter((t) => {
-        const query = searchText.toLowerCase();
-        return (
-          (t.labelSE && t.labelSE.toLowerCase().includes(query)) ||
-          (t.labelEN && t.labelEN.toLowerCase().includes(query))
-        );
-      })
-      .sort((a, b) => a.labelSE.localeCompare(b.labelSE));
-  }, [chatTemplates, searchText]);
+    return orderedTemplates.filter((t) => {
+      const query = searchText.toLowerCase();
+      return (
+        (t.labelSE && t.labelSE.toLowerCase().includes(query)) ||
+        (t.labelEN && t.labelEN.toLowerCase().includes(query))
+      );
+    });
+  }, [orderedTemplates, searchText]);
+
+  // Reordering while a search filter is active would be ambiguous
+  const dragDisabled = searchText.trim().length > 0 || !onOrderChange;
+
+  const handleRowDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+
+    const ids = orderedTemplates
+      .map((t) => t.id)
+      .filter((id): id is string => Boolean(id));
+    const oldIndex = ids.indexOf(String(active.id));
+    const newIndex = ids.indexOf(String(over.id));
+    if (oldIndex === -1 || newIndex === -1) return;
+
+    onOrderChange?.(arrayMove(ids, oldIndex, newIndex));
+  };
 
   // --- Smart Selection Logic ---
   // When search results update, reset row to 0 AND detect best language match
@@ -63,7 +215,7 @@ export function ChatModule({ chatTemplates, userId, customButtons = [], formData
     if (filteredTemplates.length > 0 && searchText) {
       const firstMatch = filteredTemplates[0];
       const query = searchText.toLowerCase();
-      
+
       const matchSE = firstMatch.labelSE?.toLowerCase().includes(query);
       const matchEN = firstMatch.labelEN?.toLowerCase().includes(query);
 
@@ -92,9 +244,36 @@ export function ChatModule({ chatTemplates, userId, customButtons = [], formData
     }
   }, [selectedIndex]);
 
-  const handleCopy = (content: string) => {
-    if (content) {
-      navigator.clipboard.writeText(content);
+  const insertIntoChat = (text: string) => {
+    chrome.tabs.query({ url: "*://*.nicecxone.com/*" }, (tabs) => {
+      const tab = tabs.find((t) => t.active) || tabs[0];
+      if (!tab?.id) {
+        console.warn(
+          "SJ Wizard: No CXone Agent tab found. The text was copied to the clipboard instead."
+        );
+        return;
+      }
+      chrome.tabs.sendMessage(
+        tab.id,
+        { type: "INSERT_CHAT_TEXT", payload: text },
+        (response) => {
+          if (chrome.runtime.lastError || !response?.success) {
+            console.warn(
+              "SJ Wizard: Could not insert into the chat window. The text was copied to the clipboard instead."
+            );
+          }
+        }
+      );
+    });
+  };
+
+  // Always copies to the clipboard; in insert mode it additionally types the
+  // text into the CXone chat window (clipboard acts as fallback).
+  const handleUseTemplate = (content: string) => {
+    if (!content) return;
+    navigator.clipboard.writeText(content);
+    if (clickMode === "insert") {
+      insertIntoChat(content);
     }
   };
 
@@ -138,7 +317,7 @@ export function ChatModule({ chatTemplates, userId, customButtons = [], formData
         if (template) {
           const content =
             selectedLang === "SE" ? template.contentSE : template.contentEN;
-          handleCopy(content);
+          handleUseTemplate(content);
         }
         break;
     }
@@ -155,60 +334,73 @@ export function ChatModule({ chatTemplates, userId, customButtons = [], formData
       </div>
 
       <div className="chat-template-list" ref={listRef}>
-        {filteredTemplates.map((t, index) => {
-          const isOwner = t.ownerId === userId;
-          const isSelected = index === selectedIndex;
+        <DndContext
+          sensors={sensors}
+          collisionDetection={closestCenter}
+          onDragEnd={handleRowDragEnd}
+        >
+          <SortableContext
+            items={filteredTemplates.map((t) => t.id ?? "")}
+            strategy={verticalListSortingStrategy}
+          >
+            {filteredTemplates.map((t, index) => {
+              const isOwner = t.ownerId === userId;
+              const isSelected = index === selectedIndex;
 
-          return (
-            <div
-              key={t.id}
-              data-index={index}
-              className={`chat-template-row ${isSelected ? "selected-row" : ""}`}
-              onClick={() => setSelectedIndex(index)} 
-            >
-              {/* Swedish Button */}
-              <button
-                className={`chat-template-button ${
-                  isSelected && selectedLang === "SE" ? "highlighted-btn" : ""
-                }`}
-                onClick={() => {
-                  setSelectedIndex(index);
-                  setSelectedLang("SE");
-                  handleCopy(t.contentSE);
-                }}
-                title={t.contentSE}
-              >
-                <FlagSE /> {t.labelSE}
-              </button>
-
-              {/* English Button */}
-              <button
-                className={`chat-template-button ${
-                  isSelected && selectedLang === "EN" ? "highlighted-btn" : ""
-                }`}
-                onClick={() => {
-                  setSelectedIndex(index);
-                  setSelectedLang("EN");
-                  handleCopy(t.contentEN);
-                }}
-                title={t.contentEN}
-              >
-                <FlagGB /> {t.labelEN}
-              </button>
-
-              {/* Edit Icon */}
-              {isOwner && (
-                <button
-                  className="row-edit-button"
-                  onClick={(e) => handleEditClick(e, t)}
-                  title="Edit Template"
+              return (
+                <SortableChatRow
+                  key={t.id}
+                  id={t.id ?? ""}
+                  index={index}
+                  isSelected={isSelected}
+                  dragDisabled={dragDisabled}
+                  onSelect={() => setSelectedIndex(index)}
                 >
-                  <PencilIcon />
-                </button>
-              )}
-            </div>
-          );
-        })}
+                  {/* Swedish Button */}
+                  <button
+                    className={`chat-template-button ${
+                      isSelected && selectedLang === "SE" ? "highlighted-btn" : ""
+                    }`}
+                    onClick={() => {
+                      setSelectedIndex(index);
+                      setSelectedLang("SE");
+                      handleUseTemplate(t.contentSE);
+                    }}
+                    title={t.contentSE}
+                  >
+                    <FlagSE /> <MarqueeText text={t.labelSE} />
+                  </button>
+
+                  {/* English Button */}
+                  <button
+                    className={`chat-template-button ${
+                      isSelected && selectedLang === "EN" ? "highlighted-btn" : ""
+                    }`}
+                    onClick={() => {
+                      setSelectedIndex(index);
+                      setSelectedLang("EN");
+                      handleUseTemplate(t.contentEN);
+                    }}
+                    title={t.contentEN}
+                  >
+                    <FlagGB /> <MarqueeText text={t.labelEN} />
+                  </button>
+
+                  {/* Edit Icon */}
+                  {isOwner && (
+                    <button
+                      className="row-edit-button"
+                      onClick={(e) => handleEditClick(e, t)}
+                      title="Edit Template"
+                    >
+                      <PencilIcon />
+                    </button>
+                  )}
+                </SortableChatRow>
+              );
+            })}
+          </SortableContext>
+        </DndContext>
         {filteredTemplates.length === 0 && (
           <div className="no-templates-message">No templates found.</div>
         )}
@@ -221,10 +413,32 @@ export function ChatModule({ chatTemplates, userId, customButtons = [], formData
             placeholder="Search templates..."
             value={searchText}
             onChange={(e) => setSearchText(e.target.value)}
-            onKeyDown={handleKeyDown} 
+            onKeyDown={handleKeyDown}
             className="input"
           />
         </div>
+        <button
+          className={`button-svg ${clickMode === "insert" ? "active" : ""}`}
+          title={
+            clickMode === "insert"
+              ? "Click mode: Insert into chat window (click to switch to copy)"
+              : "Click mode: Copy to clipboard (click to switch to insert)"
+          }
+          onClick={toggleClickMode}
+        >
+          {clickMode === "insert" ? <SendIcon /> : <CopyIcon />}
+        </button>
+        <button
+          className={`button-svg ${autocompleteEnabled ? "active" : ""}`}
+          title={
+            autocompleteEnabled
+              ? "Autocomplete på (klicka för att stänga av)"
+              : "Autocomplete av (klicka för att slå på)"
+          }
+          onClick={toggleAutocomplete}
+        >
+          <span style={{ fontSize: "20px", lineHeight: 1 }}>&#x2726;</span>
+        </button>
         <button
           className="button-svg"
           title="Add New Chat Template"
