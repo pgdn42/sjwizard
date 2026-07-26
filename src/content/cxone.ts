@@ -1,6 +1,19 @@
 // SJ Wizard - CXone Agent content script.
 // Receives chat template text from the side panel and inserts it into the
-// chat reply box of the CXone Agent Workspace.
+// chat reply box of the CXone Agent Workspace, and runs the ghost-text
+// autocomplete on top of that same reply box.
+//
+// This file is also loaded as a plain page script by the localhost harness,
+// where none of the extension APIs exist - so every chrome.* access is
+// guarded and the file must stay free of imports after bundling.
+
+import { initAutocomplete } from "./autocomplete/controller";
+import {
+  SAMPLE_MIRROR,
+  staticProvider,
+  storageProvider,
+} from "./autocomplete/corpus";
+import { insertTextAtCaret } from "./autocomplete/insert";
 
 const isVisible = (el: HTMLElement): boolean => {
   const rect = el.getBoundingClientRect();
@@ -53,67 +66,65 @@ const findChatInput = (): HTMLElement | null => {
   );
 };
 
-// React ignores direct .value assignment; go through the native setter and
-// fire an input event so the controlled component picks the change up.
-const setNativeValue = (
-  el: HTMLTextAreaElement | HTMLInputElement,
-  value: string
-) => {
-  const proto =
-    el instanceof HTMLTextAreaElement
-      ? HTMLTextAreaElement.prototype
-      : HTMLInputElement.prototype;
-  const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
-  if (setter) {
-    setter.call(el, value);
-  } else {
-    el.value = value;
-  }
-  el.dispatchEvent(new Event("input", { bubbles: true }));
-};
-
 const insertText = (text: string): boolean => {
   const el = findChatInput();
   if (!el) return false;
   el.focus();
-
-  if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) {
-    const start = el.selectionStart ?? el.value.length;
-    const end = el.selectionEnd ?? el.value.length;
-    setNativeValue(el, el.value.slice(0, start) + text + el.value.slice(end));
-    const caret = start + text.length;
-    el.setSelectionRange(caret, caret);
-    return true;
-  }
-
-  if (el.isContentEditable) {
-    const normalized = text.replace(/\r\n?/g, "\n");
-    // The CXone reply box is a Lexical editor. Lexical mangles multi-line
-    // execCommand inserts (newlines stripped, first line sometimes dropped by
-    // its reconciler), but it fully supports paste events - so hand it the
-    // text as a synthetic paste.
-    const data = new DataTransfer();
-    data.setData("text/plain", normalized);
-    const paste = new ClipboardEvent("paste", {
-      bubbles: true,
-      cancelable: true,
-      clipboardData: data,
-    });
-    el.dispatchEvent(paste);
-    // Lexical calls preventDefault() when it consumes the paste. If nothing
-    // handled it, fall back to execCommand for plain contenteditables.
-    if (paste.defaultPrevented) return true;
-    return document.execCommand("insertText", false, normalized);
-  }
-  return false;
+  return insertTextAtCaret(el, text);
 };
 
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-  if (message?.type === "INSERT_CHAT_TEXT" && typeof message.payload === "string") {
-    const success = insertText(message.payload);
-    if (!success) {
-      console.warn("SJ Wizard: Could not find the chat input field.");
-    }
-    sendResponse({ success });
+/**
+ * Both copies of this script can end up on the same localhost page: the one
+ * the extension injects and the one the harness loads by script tag. They live
+ * in different JavaScript worlds, so a window flag alone cannot see the other -
+ * documentElement is shared between the worlds, and is what actually settles
+ * the race. Whoever claims it first owns the ghost; the loser stays quiet
+ * rather than drawing a second one.
+ */
+const BOOT_ATTRIBUTE = "data-sjw-ac-booted";
+
+const claimBoot = (): boolean => {
+  const global = window as unknown as Record<string, unknown>;
+  if (global.__sjwAcBooted) return false;
+  const root = document.documentElement;
+  if (root.hasAttribute(BOOT_ATTRIBUTE)) return false;
+  global.__sjwAcBooted = true;
+  root.setAttribute(BOOT_ATTRIBUTE, "1");
+  return true;
+};
+
+const bootAutocomplete = async (): Promise<void> => {
+  const storage = storageProvider();
+  let mirror = null;
+  try {
+    mirror = await storage.getMirror();
+  } catch {
+    mirror = null;
   }
-});
+  // With no corpus from the panel, localhost falls back to the sample one, so
+  // the harness works with no extension - and without ever masking an empty
+  // corpus on the real site.
+  const useSample =
+    (!mirror || mirror.templates.length === 0) &&
+    location.hostname === "localhost";
+
+  try {
+    initAutocomplete(useSample ? staticProvider(SAMPLE_MIRROR) : storage);
+  } catch (error) {
+    console.warn("SJ Wizard: chat autocomplete did not start.", error);
+  }
+};
+
+if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
+  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    if (message?.type === "INSERT_CHAT_TEXT" && typeof message.payload === "string") {
+      const success = insertText(message.payload);
+      if (!success) {
+        console.warn("SJ Wizard: Could not find the chat input field.");
+      }
+      sendResponse({ success });
+    }
+  });
+}
+
+if (claimBoot()) void bootAutocomplete();

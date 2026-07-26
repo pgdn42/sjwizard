@@ -1,0 +1,513 @@
+// The state machine behind the ghost: find the composer, watch it, offer a
+// completion, and insert it when - and only when - the user presses Tab.
+//
+// Everything here is defensive on purpose. This runs inside somebody else's
+// application, on a DOM that changes under it, so no listener is ever allowed
+// to throw: a failure hides the ghost and returns to idle, and the agent keeps
+// typing as if the extension were not installed.
+
+import { readCaretContext, type CaretContext } from "./caret";
+import type { CorpusProvider } from "./corpus";
+import { destroyGhost, hideGhost, isGhostVisible, showGhost } from "./ghost";
+import { insertTextAtCaret } from "./insert";
+import { buildIndex, match, nextSegment } from "./matcher";
+import type { CorpusIndex, Lang } from "./types";
+
+/** Logs which element was attached to. Turned on to learn CXone's real DOM. */
+const DEBUG = false;
+
+/** Attribute values that mark an editable as a message composer. */
+const HINTS = ["message", "reply", "chat", "meddelande", "svar", "editor"];
+
+const EDITABLE_SELECTOR = 'textarea, input[type="text"], [contenteditable="true"]';
+
+/** How long DOM churn has to settle before the attached element is re-checked. */
+const MUTATION_DEBOUNCE_MS = 100;
+
+/** Stands in for the newline the accepted text really carries. */
+const NEWLINE_GLYPH = "⏎ ";
+
+interface Pending {
+  /** Exactly what Tab inserts - separator included when chaining. */
+  insert: string;
+  /** What the ghost draws. Same thing, with newlines shown as a glyph. */
+  display: string;
+  templateId: string;
+  language: Lang;
+  segmentIndex: number;
+}
+
+/**
+ * Starts the autocomplete against `provider`'s corpus. Returns a teardown
+ * function that removes every listener, observer and node it created.
+ */
+export function initAutocomplete(provider: CorpusProvider): () => void {
+  let index: CorpusIndex | null = null;
+  let enabled = true;
+  let attached: HTMLElement | null = null;
+  let pending: Pending | null = null;
+  /** Set by Escape, cleared by the next keystroke that changes the text. */
+  let suppressed = false;
+  let composing = false;
+  /** True between an accepted completion and the frame that follows it. */
+  let accepting = false;
+  let lastText = "";
+  /** The window the visible ghost was drawn for - a caret that moves anywhere
+   *  else changes it, which is how a bare caret move is spotted. */
+  let anchorWindow: string | null = null;
+  /** Where on screen it was drawn, so a pure re-layout can be told apart. */
+  let anchorKey: string | null = null;
+  let repositionRaf = 0;
+  let chainTimer = 0;
+  let mutationTimer = 0;
+  let torn = false;
+
+  // --- helpers -------------------------------------------------------------
+
+  const guard =
+    <A extends unknown[]>(fn: (...args: A) => void) =>
+    (...args: A): void => {
+      try {
+        fn(...args);
+      } catch (error) {
+        if (DEBUG) console.debug("[sjw-ac] listener failed:", error);
+        try {
+          idle();
+        } catch {
+          // Nothing left to do; never throw out of a listener.
+        }
+      }
+    };
+
+  const idle = (): void => {
+    pending = null;
+    anchorKey = null;
+    anchorWindow = null;
+    hideGhost();
+  };
+
+  const readText = (el: HTMLElement): string =>
+    el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement
+      ? el.value
+      : el.textContent ?? "";
+
+  const anchorKeyOf = (context: CaretContext): string =>
+    `${Math.round(context.x)}|${Math.round(context.y)}|${context.window}`;
+
+  // --- composer discovery --------------------------------------------------
+
+  const isEditable = (el: HTMLElement): boolean =>
+    el instanceof HTMLTextAreaElement ||
+    (el instanceof HTMLInputElement && el.type === "text") ||
+    el.isContentEditable;
+
+  const isVisible = (el: HTMLElement): boolean => {
+    const rect = el.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return false;
+    const style = window.getComputedStyle(el);
+    return style.visibility !== "hidden" && style.display !== "none";
+  };
+
+  const area = (el: HTMLElement): number => {
+    const rect = el.getBoundingClientRect();
+    return rect.width * rect.height;
+  };
+
+  const hasHint = (el: HTMLElement): boolean => {
+    const label = [
+      el.getAttribute("placeholder"),
+      el.getAttribute("aria-label"),
+      el.getAttribute("data-testid"),
+      el.getAttribute("id"),
+    ]
+      .join(" ")
+      .toLowerCase();
+    return HINTS.some((hint) => label.includes(hint));
+  };
+
+  /** The reply box is by far the biggest editable on the page - a hintless
+   *  search field never is, which is exactly what keeps them apart. */
+  const isLargestEditable = (el: HTMLElement): boolean => {
+    const own = area(el);
+    if (own <= 0) return false;
+    const editables = document.querySelectorAll<HTMLElement>(EDITABLE_SELECTOR);
+    for (const other of Array.from(editables)) {
+      if (other === el || !isVisible(other)) continue;
+      if (area(other) > own) return false;
+    }
+    return true;
+  };
+
+  const qualifies = (el: HTMLElement): boolean =>
+    isEditable(el) && isVisible(el) && (hasHint(el) || isLargestEditable(el));
+
+  const attach = (el: HTMLElement): void => {
+    if (attached === el) return;
+    detach();
+    attached = el;
+    lastText = readText(el);
+    suppressed = false;
+    el.addEventListener("input", onInput);
+    el.addEventListener("compositionstart", onCompositionStart);
+    el.addEventListener("compositionend", onCompositionEnd);
+    if (DEBUG) {
+      console.debug("[sjw-ac] attached:", el.tagName.toLowerCase(), {
+        placeholder: el.getAttribute("placeholder"),
+        ariaLabel: el.getAttribute("aria-label"),
+        testId: el.getAttribute("data-testid"),
+        id: el.getAttribute("id"),
+        className: el.getAttribute("class"),
+      });
+    }
+  };
+
+  const detach = (): void => {
+    if (!attached) return;
+    attached.removeEventListener("input", onInput);
+    attached.removeEventListener("compositionstart", onCompositionStart);
+    attached.removeEventListener("compositionend", onCompositionEnd);
+    attached = null;
+    composing = false;
+    suppressed = false;
+    idle();
+  };
+
+  // --- suggesting ----------------------------------------------------------
+
+  /** True while the caret is somewhere inside the composer's box; a scrolled
+   *  editor must not leave a ghost floating over the rest of the page. */
+  const caretInView = (el: HTMLElement, context: CaretContext): boolean => {
+    const rect = el.getBoundingClientRect();
+    return context.y + context.height > rect.top - 2 && context.y < rect.bottom + 2;
+  };
+
+  const paint = (context: CaretContext): void => {
+    if (!pending || !attached) return;
+    showGhost(
+      { x: context.x, y: context.y, height: context.height },
+      pending.display,
+      attached,
+      context.maxRightX
+    );
+    anchorKey = anchorKeyOf(context);
+    anchorWindow = context.window;
+  };
+
+  const update = (): void => {
+    if (!enabled || !attached || !index || composing || suppressed) {
+      idle();
+      return;
+    }
+    const context = readCaretContext(attached);
+    if (!context || context.textAfter || !caretInView(attached, context)) {
+      idle();
+      return;
+    }
+    // The matcher enforces the minimum window length and returns null below it.
+    const hit = match(index, context.window);
+    if (!hit || !hit.completion) {
+      idle();
+      return;
+    }
+    pending = {
+      insert: hit.completion,
+      display: hit.completion,
+      templateId: hit.templateId,
+      language: hit.language,
+      segmentIndex: hit.segmentIndex,
+    };
+    paint(context);
+  };
+
+  // --- accepting -----------------------------------------------------------
+
+  const accept = (): void => {
+    if (!attached || !pending) return;
+    const el = attached;
+    const accepted = pending;
+
+    accepting = true;
+    let inserted = false;
+    try {
+      inserted = insertTextAtCaret(el, accepted.insert);
+    } catch (error) {
+      if (DEBUG) console.debug("[sjw-ac] insert failed:", error);
+    } finally {
+      idle();
+    }
+    if (!inserted) {
+      // Nothing went in: leave no half state behind, and above all do not stay
+      // in the accepting mode that mutes the input handler.
+      accepting = false;
+      return;
+    }
+    lastText = readText(el);
+
+    const next = index
+      ? nextSegment(
+          index,
+          accepted.templateId,
+          accepted.language,
+          accepted.segmentIndex
+        )
+      : null;
+
+    // Lexical reconciles the paste in its own update cycle, so neither the text
+    // nor the caret can be trusted until that has run. A timeout rather than an
+    // animation frame on purpose: frames stop being served to a page the
+    // browser is not painting, and this must not be able to strand `accepting`.
+    chainTimer = window.setTimeout(() => {
+      chainTimer = 0;
+      accepting = false;
+      try {
+        if (torn || attached !== el) return;
+        lastText = readText(el);
+        if (!next || !enabled || suppressed) return;
+        const context = readCaretContext(el);
+        if (!context || context.textAfter || !caretInView(el, context)) return;
+        pending = {
+          insert: next.separator + next.text,
+          display:
+            (next.separator === "\n" ? NEWLINE_GLYPH : next.separator) +
+            next.text,
+          templateId: accepted.templateId,
+          language: accepted.language,
+          segmentIndex: next.segmentIndex,
+        };
+        paint(context);
+      } catch (error) {
+        if (DEBUG) console.debug("[sjw-ac] chaining failed:", error);
+        idle();
+      }
+    }, 0);
+  };
+
+  // --- listeners -----------------------------------------------------------
+
+  const onFocusIn = guard((event: Event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLElement)) return;
+    if (!enabled) return;
+    if (!qualifies(target)) {
+      if (attached && target !== attached) detach();
+      return;
+    }
+    attach(target);
+  });
+
+  const onFocusOut = guard((event: Event) => {
+    if (event.target === attached) detach();
+  });
+
+  /** True when the composer's text moved on since the last pass. Also clears
+   *  an Escape: typing something new is how the agent asks for a suggestion
+   *  again. */
+  const consumeTextChange = (): boolean => {
+    if (!attached) return false;
+    const text = readText(attached);
+    if (text === lastText) return false;
+    lastText = text;
+    suppressed = false;
+    return true;
+  };
+
+  const onInput = guard(() => {
+    if (!enabled || !attached || accepting) return;
+    // An input event that changed no text is the editor echoing its own update
+    // - right after an accepted completion, typically. A chained suggestion is
+    // not derived from the window, so recomputing would throw it away for
+    // nothing.
+    if (!consumeTextChange() && isGhostVisible()) return;
+    update();
+  });
+
+  const onCompositionStart = guard(() => {
+    composing = true;
+    idle();
+  });
+
+  const onCompositionEnd = guard(() => {
+    composing = false;
+    update();
+  });
+
+  // Capture phase, so Tab and Escape are claimed before the page's own
+  // handlers - but only while there is a ghost to act on. Every other key, and
+  // every key when nothing is showing, passes through untouched.
+  const onKeyDown = guard((event: KeyboardEvent) => {
+    if (!enabled || !isGhostVisible() || !pending) return;
+    if (event.isComposing || event.keyCode === 229) return;
+
+    if (
+      event.key === "Tab" &&
+      !event.shiftKey &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      !event.metaKey
+    ) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      accept();
+      return;
+    }
+
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      suppressed = true;
+      idle();
+    }
+  });
+
+  // Two jobs, told apart by whether the text moved on.
+  //
+  // Changed: this was an edit. Lexical answers a good half of them by
+  // preventing the default and applying its own update, and then no input
+  // event ever fires - the caret landing on new text is the only signal there
+  // is, so the suggestion is recomputed from here as well.
+  //
+  // Unchanged: the caret moved on its own (click, arrow key, range selection)
+  // and the suggestion is stale. Unless the window before the caret is still
+  // the one the ghost was drawn for, in which case only the geometry moved -
+  // an editor re-rendering its own DOM after an insertion - and the ghost
+  // follows instead of dying.
+  const onSelectionChange = guard(() => {
+    if (accepting || !attached || !enabled) return;
+    if (consumeTextChange()) {
+      update();
+      return;
+    }
+    if (!isGhostVisible()) return;
+    const context = readCaretContext(attached);
+    if (
+      !context ||
+      context.window !== anchorWindow ||
+      context.textAfter ||
+      !caretInView(attached, context)
+    ) {
+      idle();
+      return;
+    }
+    if (anchorKeyOf(context) !== anchorKey) paint(context);
+  });
+
+  const onVisibilityChange = guard(() => {
+    if (document.hidden) idle();
+  });
+
+  // Scrolling and resizing move the caret on screen but change nothing about
+  // the suggestion, so the ghost follows instead of disappearing.
+  const onViewportChange = guard(() => {
+    if (!isGhostVisible() || repositionRaf) return;
+    repositionRaf = requestAnimationFrame(() => {
+      repositionRaf = 0;
+      try {
+        if (torn || !isGhostVisible() || !attached || !pending) return;
+        const context = readCaretContext(attached);
+        if (!context || context.textAfter || !caretInView(attached, context)) {
+          idle();
+          return;
+        }
+        paint(context);
+      } catch (error) {
+        if (DEBUG) console.debug("[sjw-ac] reposition failed:", error);
+        idle();
+      }
+    });
+  });
+
+  // CXone swaps the whole composer when the agent changes contact. Nothing
+  // announces it, so the attached element is re-checked after DOM churn; the
+  // next focusin attaches to whatever replaced it.
+  const observer = new MutationObserver(() => {
+    if (mutationTimer) return;
+    mutationTimer = window.setTimeout(() => {
+      mutationTimer = 0;
+      try {
+        if (attached && !attached.isConnected) detach();
+      } catch (error) {
+        if (DEBUG) console.debug("[sjw-ac] re-check failed:", error);
+      }
+    }, MUTATION_DEBOUNCE_MS);
+  });
+
+  // --- corpus + enabled ----------------------------------------------------
+
+  const setEnabled = (value: boolean): void => {
+    if (enabled === value) return;
+    enabled = value;
+    if (!enabled) {
+      detach();
+      return;
+    }
+    // Re-enabled while the composer is still focused: pick it back up now
+    // rather than waiting for a focus change that may never come.
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && qualifies(active)) attach(active);
+  };
+
+  const unsubscribeMirror = provider.onMirrorChange((mirror) => {
+    try {
+      index = buildIndex(mirror);
+    } catch (error) {
+      if (DEBUG) console.debug("[sjw-ac] corpus rebuild failed:", error);
+      index = null;
+    }
+    idle();
+  });
+
+  const unsubscribeEnabled = provider.onEnabledChange((value) => {
+    try {
+      setEnabled(value);
+    } catch (error) {
+      if (DEBUG) console.debug("[sjw-ac] toggle failed:", error);
+    }
+  });
+
+  void (async () => {
+    try {
+      const mirror = await provider.getMirror();
+      if (!torn && mirror) index = buildIndex(mirror);
+    } catch (error) {
+      if (DEBUG) console.debug("[sjw-ac] corpus load failed:", error);
+    }
+    try {
+      const value = await provider.getEnabled();
+      if (!torn) setEnabled(value);
+    } catch (error) {
+      if (DEBUG) console.debug("[sjw-ac] setting load failed:", error);
+    }
+  })();
+
+  // --- wiring --------------------------------------------------------------
+
+  window.addEventListener("focusin", onFocusIn, true);
+  window.addEventListener("focusout", onFocusOut, true);
+  window.addEventListener("keydown", onKeyDown, true);
+  window.addEventListener("scroll", onViewportChange, true);
+  window.addEventListener("resize", onViewportChange);
+  document.addEventListener("selectionchange", onSelectionChange);
+  document.addEventListener("visibilitychange", onVisibilityChange);
+  if (document.body) {
+    observer.observe(document.body, { childList: true, subtree: true });
+  }
+
+  return () => {
+    torn = true;
+    unsubscribeMirror();
+    unsubscribeEnabled();
+    observer.disconnect();
+    if (mutationTimer) clearTimeout(mutationTimer);
+    if (chainTimer) clearTimeout(chainTimer);
+    if (repositionRaf) cancelAnimationFrame(repositionRaf);
+    window.removeEventListener("focusin", onFocusIn, true);
+    window.removeEventListener("focusout", onFocusOut, true);
+    window.removeEventListener("keydown", onKeyDown, true);
+    window.removeEventListener("scroll", onViewportChange, true);
+    window.removeEventListener("resize", onViewportChange);
+    document.removeEventListener("selectionchange", onSelectionChange);
+    document.removeEventListener("visibilitychange", onVisibilityChange);
+    detach();
+    destroyGhost();
+  };
+}

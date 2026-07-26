@@ -108,6 +108,7 @@ const composerHint = query<HTMLParagraphElement>("#composer-hint");
 const stripHintsToggle = query<HTMLInputElement>("#toggle-strip-hints");
 const enterSendsToggle = query<HTMLInputElement>("#toggle-enter-sends");
 const remountButton = query<HTMLButtonElement>("#btn-remount");
+const standaloneControls = query<HTMLDivElement>("#standalone-controls");
 
 // --- message history -------------------------------------------------------
 
@@ -262,11 +263,50 @@ const syncComposerHint = (): void => {
     : "Enter makes a new line · turn on “Enter sends” to simulate sending";
 };
 
+// --- standalone mode -------------------------------------------------------
+
+// Runs the autocomplete without the extension installed, by loading the BUILT
+// content script into this page. It is loaded as a script tag on purpose, not
+// as an import: the content script has to stay a self-contained classic script,
+// and sharing modules with this page would make the bundler hoist them into a
+// chunk that dist/assets/cxone.js would then have to import. This way the
+// harness exercises the real artifact, and cannot break it.
+const buildStandaloneControls = (): void => {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "btn";
+  button.textContent = "Enable standalone ghost (no extension)";
+
+  const note = document.createElement("p");
+  note.className = "panel__note";
+  note.textContent =
+    "Loads /assets/cxone.js into this page. Needs npm run build first, and a server that serves dist/ (npm run preview).";
+
+  button.addEventListener("click", () => {
+    button.disabled = true;
+    const script = document.createElement("script");
+    script.src = "/assets/cxone.js";
+    script.addEventListener("load", () => {
+      note.textContent =
+        "Loaded /assets/cxone.js. Click into a composer and start typing.";
+    });
+    script.addEventListener("error", () => {
+      button.disabled = false;
+      note.textContent =
+        "Could not load /assets/cxone.js. Run npm run build, then open this page from npm run preview.";
+    });
+    document.head.append(script);
+  });
+
+  standaloneControls.append(button, note);
+};
+
 // --- wiring ----------------------------------------------------------------
 
 seedHistory();
 mountLexicalComposer();
 syncComposerHint();
+buildStandaloneControls();
 
 lexicalHost.addEventListener(
   "keydown",
