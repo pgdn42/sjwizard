@@ -51,6 +51,31 @@ export const spliceValue = (
 };
 
 /**
+ * Where a span of `count` characters ending at the end of `runs` begins: which
+ * run holds its start, and the offset into that run. Null when the runs do not
+ * hold that many characters between them - the refusal below, decided here
+ * where it can be tested without a DOM.
+ *
+ * Runs are walked newest first, and the walk stops on the run that can cover
+ * what is left rather than on the one that empties the count exactly, so a
+ * zero-length run in the middle is stepped over instead of anchoring a span at
+ * a position that holds nothing.
+ */
+export const spanStart = (
+  runs: readonly { length: number }[],
+  count: number
+): { index: number; offset: number } | null => {
+  let remaining = count;
+  let index = runs.length - 1;
+  while (index >= 0 && runs[index].length < remaining) {
+    remaining -= runs[index].length;
+    index -= 1;
+  }
+  if (index < 0) return null;
+  return { index, offset: runs[index].length - remaining };
+};
+
+/**
  * Selects the `count` characters in front of the collapsed caret inside `el`,
  * so that whatever is written next replaces them. False when there is no
  * usable caret in `el`, or when its line does not hold that many characters -
@@ -69,16 +94,11 @@ const selectBeforeCaret = (el: HTMLElement, count: number): boolean => {
   // Take the characters off the end of the line's text nodes, newest first,
   // until `count` of them are covered.
   const runs = lineRunsBeforeCaret(el, caret.startContainer, caret.startOffset);
-  let remaining = count;
-  let index = runs.length - 1;
-  while (index >= 0 && runs[index].length < remaining) {
-    remaining -= runs[index].length;
-    index -= 1;
-  }
-  if (index < 0) return false;
+  const span = spanStart(runs, count);
+  if (!span) return false;
 
   const range = document.createRange();
-  range.setStart(runs[index].node, runs[index].length - remaining);
+  range.setStart(runs[span.index].node, span.offset);
   range.setEnd(caret.startContainer, caret.startOffset);
   selection.removeAllRanges();
   selection.addRange(range);

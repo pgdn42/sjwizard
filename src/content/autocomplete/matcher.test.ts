@@ -611,6 +611,29 @@ describe("match - completeWhole", () => {
     expect(hit.completion).not.toContain("Vi hörs snart");
   });
 
+  // Ids come from Firestore and are unique in practice; a mirror literal is the
+  // only way two templates share one. The remainder walks a flat segment list,
+  // so without a stop it would run out of the first template and straight into
+  // the second - two templates' sentences in one customer message.
+  it("stops the remainder at the end of the first template sharing an id", () => {
+    const index = buildIndex(
+      mirror(
+        tpl("dup", "Hej! Vi hörs snart.", "", { completeWhole: true }),
+        tpl("dup", "Hej! Vi ses sen.", "", { completeWhole: true })
+      )
+    );
+    const hit = expectMatch(index, w("hej"));
+    expect(hit).toEqual({
+      completion: "! Vi hörs snart.",
+      templateId: "dup",
+      language: "SE",
+      segmentIndex: 1,
+      kind: "continuation",
+      replaceLength: 0,
+    });
+    expect(hit.completion).not.toContain("Vi ses sen");
+  });
+
   it("keeps the chained remainder inside its own language too", () => {
     const index = biWholeIndex();
     expect(nextSegment(index, "bi-whole", "SE", 0)).toEqual({

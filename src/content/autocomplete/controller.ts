@@ -261,10 +261,8 @@ export function initAutocomplete(provider: CorpusProvider): () => void {
       // The glyph is what the newline looks like; `insert` keeps the real one.
       // The separator in front and the newlines inside are the same problem -
       // a flagged template hands back its whole remainder here, newlines and
-      // all - so both are drawn the same way.
-      display:
-        (next.separator === "\n" ? NEWLINE_GLYPH : next.separator) +
-        displayify(next.text),
+      // all - so both go through the one replace that knows the glyph.
+      display: displayify(next.separator + next.text),
       replaceLength: 0,
       windows: context.windows,
       templateId: after.templateId,

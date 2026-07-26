@@ -8,6 +8,15 @@ import {
 } from "../services/firestoreService"; // Using your service
 import { parseTriggers } from "../utils/triggerParse";
 
+/**
+ * The trigger fields as one line of text for the input. The declared type says
+ * string[], but the value comes back from Firestore, where an older or
+ * hand-edited doc can carry anything - and a `.join` on a non-array would take
+ * the whole modal down on open.
+ */
+const joinTriggers = (list: unknown): string =>
+  Array.isArray(list) ? list.join(", ") : "";
+
 interface ChatTemplateModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -49,8 +58,8 @@ export function ChatTemplateModal({
         triggersSE: templateToEdit.triggersSE ?? [],
         triggersEN: templateToEdit.triggersEN ?? [],
       });
-      setTriggersSEText((templateToEdit.triggersSE ?? []).join(", "));
-      setTriggersENText((templateToEdit.triggersEN ?? []).join(", "));
+      setTriggersSEText(joinTriggers(templateToEdit.triggersSE));
+      setTriggersENText(joinTriggers(templateToEdit.triggersEN));
     } else {
       setFormData({
         labelSE: "",

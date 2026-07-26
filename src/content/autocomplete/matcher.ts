@@ -198,6 +198,12 @@ function matchSentence(index: CorpusIndex, window: string): Match | null {
  * Every segment after `after` in the same template and language, joined with
  * the separator each one really carries, plus the index the run ends on. Empty
  * text and `after`'s own index when it is the last segment.
+ *
+ * One template's segments sit contiguously in the index, so once collecting has
+ * started the first segment that does not belong ends the run. Scanning on
+ * would be harmless for a well-formed corpus and wrong for one where two
+ * templates share an id - it would splice the second one's sentences onto the
+ * first one's, and hand a customer a message built from two templates.
  */
 function remainderAfter(
   index: CorpusIndex,
@@ -205,16 +211,19 @@ function remainderAfter(
 ): { text: string; lastSegmentIndex: number } {
   let text = "";
   let lastSegmentIndex = after.segmentIndex;
+  let started = false;
   for (const segment of index.segments) {
     if (
       segment.templateId !== after.templateId ||
       segment.language !== after.language ||
       segment.segmentIndex <= after.segmentIndex
     ) {
+      if (started) break;
       continue;
     }
     text += segment.separator + segment.text;
     lastSegmentIndex = segment.segmentIndex;
+    started = true;
   }
   return { text, lastSegmentIndex };
 }
