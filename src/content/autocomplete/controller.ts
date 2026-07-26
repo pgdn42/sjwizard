@@ -88,6 +88,15 @@ export function initAutocomplete(provider: CorpusProvider): () => void {
     hideGhost();
   };
 
+  /**
+   * The fingerprint that decides whether the composer was edited. Character
+   * changes always show up in it; purely structural ones do not - splitting a
+   * paragraph or merging two lines leaves `textContent` identical, so an edit
+   * like that can leave a suggestion on screen a moment longer than it deserves.
+   * Harmless on the display side, and the dangerous half is backstopped where
+   * it matters: accept() re-reads the caret and refuses to insert unless the
+   * live match window still equals the one the suggestion was computed from.
+   */
   const readText = (el: HTMLElement): string =>
     el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement
       ? el.value
@@ -194,6 +203,36 @@ export function initAutocomplete(provider: CorpusProvider): () => void {
     anchorKey = anchorKeyOf(context);
   };
 
+  /**
+   * The sentence that follows `after` in its template, dressed as a suggestion,
+   * or null at the end of the template. Two paths arrive here - accepting a
+   * completion, and typing one out in full - and they have to offer the same
+   * thing, so they share this.
+   */
+  const chainedPending = (
+    after: { templateId: string; language: Lang; segmentIndex: number },
+    context: CaretContext
+  ): Pending | null => {
+    if (!index) return null;
+    const next = nextSegment(
+      index,
+      after.templateId,
+      after.language,
+      after.segmentIndex
+    );
+    if (!next) return null;
+    return {
+      insert: next.separator + next.text,
+      // The glyph is what the newline looks like; `insert` keeps the real one.
+      display:
+        (next.separator === "\n" ? NEWLINE_GLYPH : next.separator) + next.text,
+      window: context.window,
+      templateId: after.templateId,
+      language: after.language,
+      segmentIndex: next.segmentIndex,
+    };
+  };
+
   const update = (): void => {
     if (!enabled || !attached || !index || composing || suppressed) {
       idle();
@@ -206,18 +245,29 @@ export function initAutocomplete(provider: CorpusProvider): () => void {
     }
     // The matcher enforces the minimum window length and returns null below it.
     const hit = match(index, context.window);
-    if (!hit || !hit.completion) {
+    if (!hit) {
       idle();
       return;
     }
-    pending = {
-      insert: hit.completion,
-      display: hit.completion,
-      window: context.window,
-      templateId: hit.templateId,
-      language: hit.language,
-      segmentIndex: hit.segmentIndex,
-    };
+    // An empty completion is not a miss: it means the window already reached
+    // the end of the segment, because the agent typed the sentence out in full.
+    // That is the same place accepting a completion lands, so it earns the same
+    // offer - the template's next sentence.
+    const suggestion: Pending | null = hit.completion
+      ? {
+          insert: hit.completion,
+          display: hit.completion,
+          window: context.window,
+          templateId: hit.templateId,
+          language: hit.language,
+          segmentIndex: hit.segmentIndex,
+        }
+      : chainedPending(hit, context);
+    if (!suggestion) {
+      idle();
+      return;
+    }
+    pending = suggestion;
     paint(context);
   };
 
@@ -257,15 +307,6 @@ export function initAutocomplete(provider: CorpusProvider): () => void {
     }
     lastText = readText(el);
 
-    const next = index
-      ? nextSegment(
-          index,
-          accepted.templateId,
-          accepted.language,
-          accepted.segmentIndex
-        )
-      : null;
-
     // Lexical reconciles the paste in its own update cycle, so neither the text
     // nor the caret can be trusted until that has run. A timeout rather than an
     // animation frame on purpose: frames stop being served to a page the
@@ -276,19 +317,12 @@ export function initAutocomplete(provider: CorpusProvider): () => void {
       try {
         if (torn || attached !== el) return;
         lastText = readText(el);
-        if (!next || !enabled || suppressed) return;
+        if (!enabled || suppressed) return;
         const context = readCaretContext(el);
         if (!context || context.textAfter || !caretInView(el, context)) return;
-        pending = {
-          insert: next.separator + next.text,
-          display:
-            (next.separator === "\n" ? NEWLINE_GLYPH : next.separator) +
-            next.text,
-          window: context.window,
-          templateId: accepted.templateId,
-          language: accepted.language,
-          segmentIndex: next.segmentIndex,
-        };
+        const chained = chainedPending(accepted, context);
+        if (!chained) return;
+        pending = chained;
         paint(context);
       } catch (error) {
         if (DEBUG) console.debug("[sjw-ac] chaining failed:", error);
@@ -387,7 +421,7 @@ export function initAutocomplete(provider: CorpusProvider): () => void {
   // an editor re-rendering its own DOM after an insertion - and the ghost
   // follows instead of dying.
   const onSelectionChange = guard(() => {
-    if (accepting || !attached || !enabled) return;
+    if (accepting || !attached || !enabled || composing) return;
     if (consumeTextChange()) {
       update();
       return;

@@ -473,9 +473,17 @@ function App() {
   // Mirror the chat templates to chrome.storage (in panel display order) so the
   // CXone autocomplete content script can read them. Signed in, wait for the
   // first snapshot: mirroring the pre-load empty array would wipe a working
-  // corpus whenever Firestore is slow or unreachable. Signed out, the empty
-  // list is an intentional clear and is mirrored - but only once auth has
-  // actually resolved, since `currentUser` is also null while it is pending.
+  // corpus whenever Firestore is slow or unreachable.
+  //
+  // Signing out mid-session does mirror the empty list: clearing the templates
+  // changes `chatTemplates`, which re-runs this. Starting up already signed out
+  // generally does not. Auth resolving flips a ref and hands setCurrentUser the
+  // null it already holds, so it causes no render of its own, and the mount
+  // render that does happen usually lands before it - with the ref still false.
+  // The previous session's corpus therefore tends to survive a signed-out cold
+  // start until the next sign-in. Stale, but readable, which is the better
+  // failure of the two: the alternative wipes the agent's templates every time
+  // the panel opens before auth has answered.
   useEffect(() => {
     const ready = currentUser
       ? chatTemplatesLoadedRef.current

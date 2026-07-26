@@ -17,6 +17,8 @@ export function sortChatTemplates(
     const posA = position.get(a.id ?? "") ?? Number.MAX_SAFE_INTEGER;
     const posB = position.get(b.id ?? "") ?? Number.MAX_SAFE_INTEGER;
     if (posA !== posB) return posA - posB;
-    return a.labelSE.localeCompare(b.labelSE);
+    // Coalesced: legacy Firestore docs can lack labelSE entirely, and a
+    // comparator that throws would take the whole panel list down with it.
+    return (a.labelSE ?? "").localeCompare(b.labelSE ?? "");
   });
 }

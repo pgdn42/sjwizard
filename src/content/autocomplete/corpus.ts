@@ -93,6 +93,13 @@ export function storageProvider(): CorpusProvider {
 
     onMirrorChange(callback) {
       return subscribe(CHAT_TEMPLATES_KEY, (value) => {
+        // A removed key is a state of its own - the corpus was cleared - and has
+        // to be reported, or the content script keeps suggesting out of an index
+        // that no longer exists. Only unreadable payloads are ignored.
+        if (value === undefined) {
+          callback({ updatedAt: "", templates: [] });
+          return;
+        }
         const mirror = asMirror(value);
         if (mirror) callback(mirror);
       });
