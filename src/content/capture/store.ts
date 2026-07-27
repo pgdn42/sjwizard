@@ -1,0 +1,320 @@
+// Where a captured transcript ends up. This module is the only writer of
+// "sjw:chatHistory"; the panel's history view is the only reader.
+//
+// The observer hands it whole batches of parsed rows, over and over, because
+// the transcript re-renders constantly and there is no way to be told which of
+// its rows are new. So everything here is written to be replayed: a row that is
+// already stored costs a map lookup and nothing else, and a batch is one read
+// and one write however many rows it carries. Scrolling a long chat must not
+// turn into a write per row.
+//
+// The storage area is injected the way the corpus provider is, for the same
+// reason: the localhost harness runs this code with no extension around it, so
+// chrome cannot be assumed to exist and every access to it is guarded.
+//
+// Retention is eight hours, measured from when a conversation was last seen.
+// The point of the capture is the shift that is happening, and a transcript
+// nobody looked at all day is a liability rather than a feature.
+
+import type {
+  ChatHistoryConversation,
+  ChatHistoryMessage,
+  ChatHistoryStore,
+  ParsedRow,
+} from "./types";
+import { deriveLang } from "./parser";
+import { hash } from "./hash";
+
+/** The captured history: one `ChatHistoryStore`, written whole. */
+const HISTORY_KEY = "sjw:chatHistory";
+
+/** How long a conversation outlives the last time it was seen on screen. */
+const RETENTION_MS = 8 * 60 * 60 * 1000;
+
+/** What a conversation with no readable contact number is filed under. */
+const SYNTHETIC_PREFIX = "synthetic:";
+
+/**
+ * The slice of a storage area this module needs, and no more. Narrow on
+ * purpose: it is what lets the tests hand in a plain object, and what lets the
+ * harness run on a page where `chrome` is not a word.
+ */
+export interface HistoryArea {
+  /**
+   * The stored record for `key`, in chrome's `{ [key]: value }` shape - and a
+   * graph of its own, which the caller may edit in place. That is what makes a
+   * write that fails cost nothing: chrome deserializes on every read, so the
+   * edits went into a copy, and any other area has to hold to the same promise.
+   */
+  get(key: string): Promise<unknown>;
+  set(items: { [key: string]: unknown }): Promise<void>;
+}
+
+/** What the page could say about the batch being ingested, at capture time. */
+export interface CaptureContext {
+  /** Digits, no "#", or null when the page had not rendered it yet. */
+  contactNo: string | null;
+  /** Raw queue name, or "" when it could not be read off the rail. */
+  queue: string;
+  /** Epoch ms - the one clock reading a whole batch is settled against. */
+  captureNow: number;
+}
+
+export interface HistoryStore {
+  /** Stores everything in `rows` that is not stored already. */
+  ingestBatch(ctx: CaptureContext, rows: ParsedRow[]): Promise<void>;
+  /** Boot-time sweep, so an idle tab still forgets on schedule. */
+  pruneExpired(now: number): Promise<void>;
+}
+
+/** Reads and writes the captured history through `area`. */
+export function createHistoryStore(area: HistoryArea): HistoryStore {
+  return {
+    async ingestBatch(ctx, rows) {
+      // No rows is the observer's most common call by far - a re-render that
+      // touched nothing worth parsing. It must not cost a storage round trip.
+      if (rows.length === 0) return;
+
+      const contactNo = contactKey(ctx.contactNo, rows[0]);
+      const store = await readStore(area);
+
+      const conversation =
+        store.conversations[contactNo] ?? openConversation(contactNo, ctx);
+      store.conversations[contactNo] = conversation;
+      upgradeQueue(conversation, ctx.queue);
+      conversation.lastSeenAt = ctx.captureNow;
+      appendRows(conversation, contactNo, rows, ctx.captureNow);
+
+      // Inside the same read-modify-write, so the sweep costs nothing of its
+      // own and cannot race the ingest it would otherwise follow.
+      prune(store, ctx.captureNow);
+      await write(area, store);
+    },
+
+    async pruneExpired(now) {
+      const store = await readStore(area);
+      if (prune(store, now) === 0) return;
+      await write(area, store);
+    },
+  };
+}
+
+/**
+ * What this batch is filed under. A conversation that has not rendered its
+ * contact number yet still has to go somewhere, and its first row is the one
+ * thing about it that stays put across a re-render - the transcript grows at
+ * the bottom. The hash of that row is stable enough to be a key and short
+ * enough to read in a log.
+ */
+function contactKey(contactNo: string | null, first: ParsedRow): string {
+  if (contactNo !== null) return contactNo;
+  return SYNTHETIC_PREFIX + hash((first.rawTsLabel ?? "") + " " + first.text);
+}
+
+/**
+ * A message's identity: which conversation it is in, when the page said it
+ * happened, and what it said. Two rows that agree on all three are the same
+ * message seen twice - and rows with no timestamp at all collapse by text,
+ * which is the right call for the handful of system markers that render
+ * without one.
+ */
+function messageId(contactNo: string, row: ParsedRow): string {
+  return hash(contactNo + " " + (row.rawTsLabel ?? "") + " " + row.text);
+}
+
+function openConversation(
+  contactNo: string,
+  ctx: CaptureContext
+): ChatHistoryConversation {
+  const conversation: ChatHistoryConversation = {
+    contactNo,
+    queue: ctx.queue,
+    firstSeenAt: ctx.captureNow,
+    lastSeenAt: ctx.captureNow,
+    messages: [],
+  };
+  const lang = deriveLang(ctx.queue);
+  if (lang) conversation.lang = lang;
+  return conversation;
+}
+
+/**
+ * The rail is not always readable when the first rows arrive, so a conversation
+ * can open with no queue and learn it later. Only ever fills a blank in: a
+ * queue that was read once is never rewritten, because the alternative is a
+ * conversation changing language halfway through on a misread card.
+ */
+function upgradeQueue(conversation: ChatHistoryConversation, queue: string): void {
+  if (conversation.queue !== "" || queue === "") return;
+  conversation.queue = queue;
+  const lang = deriveLang(queue);
+  if (lang) conversation.lang = lang;
+}
+
+/**
+ * Adds whatever in `rows` is not in the conversation already, in the order the
+ * batch had them. The viewer sorts, so nothing here does.
+ *
+ * The map is built once and grown as rows land, which is what makes a batch
+ * holding the same row twice - two identical, untimestamped lines in one
+ * re-render - collapse to the single message it is.
+ */
+function appendRows(
+  conversation: ChatHistoryConversation,
+  contactNo: string,
+  rows: ParsedRow[],
+  captureNow: number
+): void {
+  const byId = new Map(conversation.messages.map((message) => [message.id, message]));
+
+  for (const row of rows) {
+    const id = messageId(contactNo, row);
+    const stored = byId.get(id);
+
+    if (stored) {
+      // The one thing a re-render can teach us about a row we already have.
+      // Outbound is only knowable once the delivered checkmark renders, which
+      // is a beat after the row itself, so a message of ours can land looking
+      // like the customer's. It is never the other way around.
+      if (stored.direction === "customer" && row.direction === "agent") {
+        stored.direction = "agent";
+      }
+      continue;
+    }
+
+    const message: ChatHistoryMessage = {
+      id,
+      direction: row.direction,
+      senderName: row.senderName,
+      text: row.text,
+      // A row whose tooltip was missing or unreadable is dated to when it was
+      // seen. That is late rather than wrong, and it keeps the transcript in
+      // an order a human recognises.
+      ts: row.parsedTs ?? captureNow,
+    };
+    if (row.rawTsLabel !== undefined) message.rawTsLabel = row.rawTsLabel;
+
+    conversation.messages.push(message);
+    byId.set(id, message);
+  }
+}
+
+/** Drops every conversation the window has passed. Returns how many went. */
+function prune(store: ChatHistoryStore, now: number): number {
+  const cutoff = now - RETENTION_MS;
+  let dropped = 0;
+  for (const [key, conversation] of Object.entries(store.conversations)) {
+    if (conversation.lastSeenAt < cutoff) {
+      delete store.conversations[key];
+      dropped += 1;
+    }
+  }
+  return dropped;
+}
+
+function emptyStore(): ChatHistoryStore {
+  return { version: 1, conversations: {} };
+}
+
+async function readStore(area: HistoryArea): Promise<ChatHistoryStore> {
+  try {
+    const stored = await area.get(HISTORY_KEY);
+    return asStore(valueAt(stored, HISTORY_KEY));
+  } catch (error) {
+    // Starting over loses at most one shift of transcripts. Throwing here would
+    // take the content script down with it, which costs the agent the ghost.
+    console.warn("SJ Wizard: could not read the captured chat history.", error);
+    return emptyStore();
+  }
+}
+
+async function write(area: HistoryArea, store: ChatHistoryStore): Promise<void> {
+  try {
+    await area.set({ [HISTORY_KEY]: store });
+  } catch (error) {
+    // The batch is dropped rather than retried: the observer replays the whole
+    // transcript on the next mutation anyway, so the next write picks it up.
+    console.warn("SJ Wizard: could not store the captured chat.", error);
+  }
+}
+
+/** The value under `key` in whatever shape the area handed back. */
+function valueAt(stored: unknown, key: string): unknown {
+  if (!stored || typeof stored !== "object") return undefined;
+  return (stored as { [name: string]: unknown })[key];
+}
+
+/**
+ * Whatever came out of storage, as a store. A payload this build cannot read -
+ * half-written, hand-edited, or left by a version that filed things
+ * differently - is replaced rather than repaired: there is no migration to
+ * write yet, and eight hours of transcripts is not worth guessing over.
+ */
+function asStore(value: unknown): ChatHistoryStore {
+  if (!value || typeof value !== "object") return emptyStore();
+  const candidate = value as Partial<ChatHistoryStore>;
+  if (candidate.version !== 1) return emptyStore();
+  if (!candidate.conversations || typeof candidate.conversations !== "object") {
+    return emptyStore();
+  }
+  return { version: 1, conversations: candidate.conversations };
+}
+
+/**
+ * An area that lives as long as the page does. The dev and harness fallback.
+ *
+ * It clones on the way out because chrome does, for free, by deserializing.
+ * An area that handed back the object it is holding would let a read-modify-
+ * write land its edits before the write - and a fallback that stores what a
+ * failed write was supposed to drop is a fallback that hides the bug.
+ */
+function memoryArea(): HistoryArea {
+  const cells: { [key: string]: unknown } = {};
+  return {
+    get: async (key) => ({ [key]: structuredClone(cells[key]) }),
+    set: async (items) => {
+      Object.assign(cells, items);
+    },
+  };
+}
+
+/** chrome.storage.local, when there is a chrome to ask. */
+function chromeArea(): HistoryArea | null {
+  if (typeof chrome === "undefined") return null;
+  const local = chrome?.storage?.local ?? null;
+  if (!local) return null;
+  return {
+    get: (key) => local.get(key),
+    set: (items) => local.set(items),
+  };
+}
+
+let resolvedArea: HistoryArea | null = null;
+
+/**
+ * The area to build the production store on. Memoized, because the fallback
+ * only holds anything if everyone is handed the same one.
+ */
+export function historyArea(): HistoryArea {
+  if (!resolvedArea) resolvedArea = chromeArea() ?? memoryArea();
+  return resolvedArea;
+}
+
+/**
+ * Lets the local harness look at what the capture has stored, so the observer
+ * can be watched working against a page with no extension and no side panel
+ * behind it. Read-only, and a clone, so poking at what it returns cannot get
+ * back into the store.
+ *
+ * Same caveat as `__sjwInsertProbe`: only reachable when the harness loads the
+ * built script itself, because the copy the extension injects runs in an
+ * isolated world whose window the page cannot see. Inert everywhere without a
+ * DOM, which is what keeps the node tests from ever meeting it.
+ *
+ *   await __sjwCaptureProbe()
+ */
+if (typeof window !== "undefined" && window.location?.hostname === "localhost") {
+  const global = window as unknown as Record<string, unknown>;
+  global.__sjwCaptureProbe = async (): Promise<ChatHistoryStore> =>
+    structuredClone(await readStore(historyArea()));
+}
