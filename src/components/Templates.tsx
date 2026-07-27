@@ -1,10 +1,10 @@
-// src/components/Templates.tsx
 import { useState, useMemo, useRef, useEffect } from "react";
 import PencilIcon from "../assets/PencilIcon";
 import { DynamicButtonRow } from "./DynamicButtonRow";
 import type { ModuleCopyConfig } from "../types";
 import { replaceTemplateVariables } from "../utils";
 import { TemplateModal } from "./TemplateModal";
+import { MarqueeText } from "./MarqueeText";
 
 // --- SVG Flags ---
 const FlagSE = () => (
@@ -42,7 +42,6 @@ export function Templates({
   data,
 }: TemplatesProps) {
   const [searchText, setSearchText] = useState("");
-  const [isOpen, setIsOpen] = useState(false);
   const [highlightedIndex, setHighlightedIndex] = useState(0);
   const [selectedLang, setSelectedLang] = useState<"SE" | "EN">("SE");
   
@@ -50,8 +49,6 @@ export function Templates({
   const [isModalOpen, setModalOpen] = useState(false);
   const [templateToEdit, setTemplateToEdit] = useState<any | null>(null);
 
-  const dropdownRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
   // --- Filter Logic ---
@@ -73,22 +70,11 @@ export function Templates({
 
   // --- Auto-scroll to Highlighted Item ---
   useEffect(() => {
-    if (isOpen && listRef.current && listRef.current.children[highlightedIndex]) {
+    if (listRef.current && listRef.current.children[highlightedIndex]) {
       const activeElement = listRef.current.children[highlightedIndex] as HTMLElement;
       activeElement.scrollIntoView({ block: 'nearest' });
     }
-  }, [highlightedIndex, isOpen]);
-
-  // --- Close dropdown on outside click ---
-  useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
-        setIsOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, []);
+  }, [highlightedIndex]);
 
   // --- Copy Logic ---
   const handleCopy = (template: any, lang: "SE" | "EN") => {
@@ -106,16 +92,12 @@ export function Templates({
       navigator.clipboard.writeText(finalContent);
       
       // FIXED: Only trigger parent selection if picking Swedish (Primary).
-      // Triggering it for English often causes the parent to reload the 
-      // default (Swedish) content into the form, overwriting the English copy.
       if (lang === "SE" && onSelectTemplate) {
         onSelectTemplate(template.id);
       }
       
-      setIsOpen(false);
       setSearchText(""); 
     } else {
-      // Optional: Feedback if empty
       console.warn("No content found for language:", lang);
     }
   };
@@ -133,13 +115,9 @@ export function Templates({
 
   // --- Keyboard Navigation ---
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (!isOpen && filteredTemplates.length > 0 && (e.key === "ArrowDown" || e.key === "Enter")) {
-      setIsOpen(true);
-      return;
-    }
+    if (filteredTemplates.length === 0) return;
 
     const currentTemplate = filteredTemplates[highlightedIndex];
-    // Check if English content exists
     const hasEN = currentTemplate ? !!(currentTemplate.labelEN || currentTemplate.contentEN) : false;
 
     switch (e.key) {
@@ -171,109 +149,90 @@ export function Templates({
           handleCopy(currentTemplate, selectedLang);
         }
         break;
-      case "Escape":
-        setIsOpen(false);
-        inputRef.current?.blur();
-        break;
     }
   };
 
   return (
     <>
-      <div className="section-container" style={{overflow:'visible'}}> 
-        <div className="section-header">
+      <div className="section-container chat-module-container"> 
+        <div className="section-header" style={{ marginBottom: "10px" }}>
           <span className="section-title">Templates</span>
           <div className="buttons-wrapper">
             <DynamicButtonRow buttons={customButtons} formData={data} />
           </div>
         </div>
 
-        <div className="template-controls" ref={dropdownRef}>
-          <div className="searchable-select" style={{position: 'relative'}}>
+        <div className="chat-template-list" ref={listRef}>
+          {filteredTemplates.map((t, index) => {
+            const isHighlighted = index === highlightedIndex;
+            const labelSE = t.labelSE || t.label || "Untitled";
+            const hasEN = !!(t.labelEN || t.contentEN);
+            const isOwner = t.ownerId === userId;
+            
+            return (
+              <div key={t.id} className="chat-template-row">
+                {/* Swedish Button */}
+                <button
+                  className={`chat-template-button ${
+                    isHighlighted && selectedLang === "SE" ? "highlighted-btn" : ""
+                  }`}
+                  onClick={() => {
+                    setHighlightedIndex(index);
+                    setSelectedLang("SE");
+                    handleCopy(t, "SE");
+                  }}
+                  title="Copy Swedish"
+                >
+                  <FlagSE /> 
+                  <MarqueeText text={labelSE} />
+                </button>
+
+                {/* English Button */}
+                {hasEN && (
+                  <button
+                    className={`chat-template-button ${
+                      isHighlighted && selectedLang === "EN" ? "highlighted-btn" : ""
+                    }`}
+                    onClick={() => {
+                      setHighlightedIndex(index);
+                      setSelectedLang("EN");
+                      handleCopy(t, "EN");
+                    }}
+                    title="Copy English"
+                  >
+                    <FlagGB /> 
+                    <MarqueeText text={t.labelEN} />
+                  </button>
+                )}
+
+                {/* Edit Icon */}
+                {isOwner && (
+                  <button
+                    className="row-edit-button"
+                    onClick={(e) => handleEditSpecific(e, t)}
+                    title="Edit Template"
+                  >
+                    <PencilIcon />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+          {filteredTemplates.length === 0 && (
+            <div className="no-templates-message">No templates found.</div>
+          )}
+        </div>
+
+        <div className="template-controls" style={{ marginTop: "10px" }}>
+          <div className="searchable-select">
             <input
-              ref={inputRef}
               type="text"
               placeholder="Search templates..."
               className="input"
               value={searchText}
-              onFocus={() => setIsOpen(true)}
-              onChange={(e) => {
-                setSearchText(e.target.value);
-                setIsOpen(true);
-              }}
+              onChange={(e) => setSearchText(e.target.value)}
               onKeyDown={handleKeyDown}
             />
-
-            {isOpen && filteredTemplates.length > 0 && (
-              <div className="custom-dropdown-list" ref={listRef}>
-                {filteredTemplates.map((t, index) => {
-                  const isHighlighted = index === highlightedIndex;
-                  const labelSE = t.labelSE || t.label || "Untitled";
-                  const hasEN = !!(t.labelEN || t.contentEN);
-                  const isOwner = t.ownerId === userId;
-                  
-                  const isSEActive = isHighlighted && selectedLang === "SE";
-                  const isENActive = isHighlighted && selectedLang === "EN";
-
-                  return (
-                    <div
-                      key={t.id}
-                      className="dropdown-row"
-                      onMouseEnter={() => setHighlightedIndex(index)}
-                    >
-                      {/* Left Side: SE Flag + Label */}
-                      <div 
-                        className={`row-label-se ${isSEActive ? "active-selection" : ""}`}
-                        onClick={(e) => { 
-                          e.stopPropagation(); 
-                          handleCopy(t, "SE"); 
-                        }}
-                        onMouseEnter={() => setSelectedLang("SE")}
-                        title="Copy Swedish"
-                      >
-                         <FlagSE /> 
-                         <span className="template-label-text">{labelSE}</span>
-                      </div>
-
-                      {/* Right Side: Actions */}
-                      <div className="row-actions">
-                         {/* English Flag Button */}
-                         {hasEN && (
-                           <div 
-                             className={`lang-indicator ${isENActive ? "active-selection" : ""}`}
-                             onClick={(e) => { 
-                               e.stopPropagation(); 
-                               handleCopy(t, "EN"); 
-                             }}
-                             onMouseEnter={() => setSelectedLang("EN")}
-                             title="Copy English"
-                           >
-                             <FlagGB />
-                           </div>
-                         )}
-
-                         {/* Edit Button */}
-                         {isOwner && (
-                             <button 
-                                className="icon-btn-small"
-                                onClick={(e) => handleEditSpecific(e, t)}
-                                tabIndex={-1}
-                                title="Edit"
-                             >
-                                 <PencilIcon />
-                             </button>
-                         )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-            {isOpen && filteredTemplates.length === 0 && (
-                <div className="custom-dropdown-list" style={{padding: '10px', color: '#777', textAlign:'center'}}>
-                    No templates found.
-                </div>
-            )}
           </div>
 
           <button
