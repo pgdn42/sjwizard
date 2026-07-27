@@ -7,7 +7,13 @@
 // through the extension (the cxone content script matches http://localhost/*)
 // or standalone.
 //
-// Nothing under src/content/ may be imported from here in this task.
+// The transcript the capture reads is a second stand-in on the same page, and
+// lives in ./transcript.
+//
+// Nothing under src/content/ may be imported from here: this page loads the
+// built content script by script tag, and sharing a module with it would make
+// the bundler hoist that module into a chunk dist/assets/cxone.js would then
+// have to import.
 
 import {
   $createParagraphNode,
@@ -16,6 +22,7 @@ import {
   type LexicalEditor,
 } from "lexical";
 import { registerPlainText } from "@lexical/plain-text";
+import { initTranscriptHarness } from "./transcript";
 import "./harness.css";
 
 type Substrate = "lexical" | "textarea";
@@ -307,6 +314,7 @@ seedHistory();
 mountLexicalComposer();
 syncComposerHint();
 buildStandaloneControls();
+initTranscriptHarness();
 
 lexicalHost.addEventListener(
   "keydown",

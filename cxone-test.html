@@ -114,9 +114,61 @@
             <h2 class="panel__title">Standalone mode</h2>
             <div id="standalone-controls"></div>
             <p class="panel__note">
-              Empty on purpose: the autocomplete controller renders its
-              "run without the extension" button into
-              <code>#standalone-controls</code>.
+              Empty on purpose: the button that loads
+              <code>/assets/cxone.js</code> into this page is rendered into
+              <code>#standalone-controls</code> by
+              <code>src/harness/cxone-test.ts</code>.
+            </p>
+          </section>
+
+          <section class="panel">
+            <h2 class="panel__title">Chat capture</h2>
+            <p class="panel__note">
+              A CXone-shaped transcript, lifted from the real workspace markup:
+              an <code>#interaction-space</code> panel with the contact number
+              in its header, <code>.placeIcontoRight</code> rows inside an
+              <code>aria-live</code> list, and one card in the rail so the queue
+              is readable. The content script's capture observer watches it the
+              same way it watches the real one.
+            </p>
+            <div class="btn-row">
+              <button type="button" id="btn-append-customer" class="btn btn--sm">
+                Append customer row
+              </button>
+              <button type="button" id="btn-append-agent" class="btn btn--sm">
+                Append agent row
+              </button>
+              <button type="button" id="btn-rerender" class="btn btn--sm">
+                Re-render list
+              </button>
+              <button type="button" id="btn-switch-contact" class="btn btn--sm">
+                Switch contact
+              </button>
+            </div>
+            <div id="transcript-host" class="transcript"></div>
+            <p class="panel__note">
+              Re-render rebuilds every row node from the same messages - the
+              replay the store has to dedup, so the message counts must not
+              move. Switch contact throws the whole panel away and mounts
+              another one, which the observer has to re-attach to.
+            </p>
+          </section>
+
+          <section class="panel">
+            <h2 class="panel__title">Capture probe</h2>
+            <div class="btn-row">
+              <button type="button" id="btn-probe-refresh" class="btn btn--sm">
+                Refresh
+              </button>
+            </div>
+            <pre id="probe-out" class="probe"></pre>
+            <p class="panel__note">
+              Reads <code>window.__sjwCaptureProbe()</code>, which
+              <code>/assets/cxone.js</code> defines on localhost - so turn on
+              standalone mode first. With the extension loaded as well it wins
+              the boot race and captures into
+              <code>chrome.storage.local</code> instead, where this probe cannot
+              see it.
             </p>
           </section>
 
