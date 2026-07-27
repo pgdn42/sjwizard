@@ -1,27 +1,47 @@
 // The history page: a list of the conversations the capture has kept, and
 // whichever one is selected, read as a transcript.
 //
-// All the state there is lives here - the storage snapshot and the selected
-// conversation - and every rule about what those turn into on screen lives in
-// view.ts. The two components below this one are given what to draw and draw
-// it. The page holds a whole shift's transcripts at most, so a storage change
-// swaps the snapshot whole rather than diffing anything.
+// All the state there is lives here - the storage snapshot, the selected
+// conversation, who is signed in and whichever line is being promoted - and
+// every rule about what those turn into on screen lives in view.ts and
+// mining.ts. The components below are given what to draw and draw it. The page
+// holds a whole shift's transcripts at most, so a storage change swaps the
+// snapshot whole rather than diffing anything.
 //
-// The header is one region on purpose: it is where the suggested-templates
-// strip goes, above the two panes and across both of them.
+// The header is two regions, both above the panes and across both of them: the
+// title, and under it the strip of lines this shift kept retyping.
+//
+// Promotion runs through the panel's own template modal, rendered here as it
+// is - same validation, same save, same write to the autocomplete mirror. That
+// mirror is also what mining reads to decide a line is already a template, so
+// a saved suggestion clears itself off the strip through storage rather than
+// through anything this page remembers.
 
 import { useEffect, useMemo, useState } from "react";
+import { onAuthStateChanged } from "firebase/auth";
+import { auth } from "../services/firebase";
+import { ChatTemplateModal } from "../components/ChatTemplateModal";
+import type { ChatTemplateData } from "../types";
+import type { ChatLang } from "../content/capture/types";
 import { ConversationList } from "./ConversationList";
+import { SuggestionStrip } from "./SuggestionStrip";
 import { Transcript } from "./Transcript";
+import { mineSuggestions, promotionPrefill } from "./mining";
 import { loadHistorySnapshot, subscribe } from "./storage";
 import type { HistorySnapshot } from "./storage";
 import { sortConversations } from "./view";
+
+/** Signing in happens in the panel; there is nowhere to do it from here. */
+const SIGNED_OUT_HINT = "Open the SJ Wizard panel to sign in";
 
 function HistoryApp() {
   // Null until the first read comes back - which is not the same as an empty
   // history, and must not flash the empty state on the way to a full one.
   const [snapshot, setSnapshot] = useState<HistorySnapshot | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
+  const [userId, setUserId] = useState<string | null>(null);
+  // The line being promoted, as the modal's prefill. Null is closed.
+  const [promotion, setPromotion] = useState<ChatTemplateData | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -43,6 +63,16 @@ function HistoryApp() {
     };
   }, []);
 
+  // Reading the transcripts needs no account. Writing a template does, and the
+  // sign-in itself lives in the panel - so the page watches the same auth the
+  // panel watches, and does nothing about a signed-out one but say so.
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      setUserId(user ? user.uid : null);
+    });
+    return () => unsubscribe();
+  }, []);
+
   const conversations = useMemo(
     () =>
       snapshot
@@ -50,6 +80,21 @@ function HistoryApp() {
         : [],
     [snapshot]
   );
+
+  // Re-mined from every snapshot, saved templates included: a promotion lands
+  // in the mirror, the mirror change re-reads storage, and the line that was
+  // just saved is not offered again.
+  const suggestions = useMemo(
+    () => (snapshot ? mineSuggestions(snapshot.history, snapshot.mirror) : []),
+    [snapshot]
+  );
+
+  const blockedReason = userId === null ? SIGNED_OUT_HINT : undefined;
+
+  const promote = (text: string, lang?: ChatLang) => {
+    if (userId === null) return;
+    setPromotion(promotionPrefill(text, lang, userId));
+  };
 
   // The selection follows the list rather than the click: a conversation can
   // expire out from under it mid-read, and the newest one is the right thing
@@ -72,6 +117,12 @@ function HistoryApp() {
         )}
       </header>
 
+      <SuggestionStrip
+        suggestions={suggestions}
+        blockedReason={blockedReason}
+        onPromote={(suggestion) => promote(suggestion.text, suggestion.lang)}
+      />
+
       {snapshot === null ? (
         <Notice title="Reading stored chats…" />
       ) : snapshot.error ? (
@@ -91,8 +142,22 @@ function HistoryApp() {
             selected={current.contactNo}
             onSelect={setSelected}
           />
-          <Transcript key={current.contactNo} conversation={current} />
+          <Transcript
+            key={current.contactNo}
+            conversation={current}
+            blockedReason={blockedReason}
+            onPromote={promote}
+          />
         </div>
+      )}
+
+      {promotion && userId && (
+        <ChatTemplateModal
+          isOpen
+          onClose={() => setPromotion(null)}
+          templateToEdit={promotion}
+          userId={userId}
+        />
       )}
     </div>
   );

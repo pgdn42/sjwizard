@@ -7,6 +7,11 @@
 // a conversation with a queue and one without, a bot row with no sender, a
 // message with real newlines in it - so the layout can be looked at without a
 // CXone tab open. Nothing fetches it and nothing writes it back.
+//
+// One line is deliberately typed out three times, in three different chats:
+// the opener Kim starts every conversation with. That is what the suggestion
+// strip is mining for, and without a repeat in here the strip has nothing to
+// show and cannot be looked at at all.
 
 import type { ChatHistoryStore } from "../content/capture/types";
 import type { ChatTemplateMirror } from "../content/autocomplete/types";
@@ -14,6 +19,9 @@ import type { ChatTemplateMirror } from "../content/autocomplete/types";
 /** Read once, at import. The sample is meant to look like the shift just now. */
 const now = Date.now();
 const minutesAgo = (minutes: number): number => now - minutes * 60 * 1000;
+
+/** The line the strip is meant to find: said once in each Swedish chat. */
+const OPENER = "Hej och tack för att du kontaktar SJ! Jag hjälper dig gärna med det.";
 
 export const seedHistory: ChatHistoryStore = {
   version: 1,
@@ -93,8 +101,89 @@ export const seedHistory: ChatHistoryStore = {
           id: "seed-9",
           direction: "agent",
           senderName: "Kim",
-          text: "Hej! Vad tråkigt. Har du provat att logga ut och in igen i appen?",
+          text: OPENER,
+          ts: minutesAgo(10),
+        },
+        {
+          id: "seed-10",
+          direction: "agent",
+          senderName: "Kim",
+          text: "Vad tråkigt! Har du provat att logga ut och in igen i appen?",
           ts: minutesAgo(9),
+        },
+      ],
+    },
+    "600120044118": {
+      contactNo: "600120044118",
+      queue: "SJ_CI_SE_App",
+      lang: "se",
+      firstSeenAt: minutesAgo(78),
+      lastSeenAt: minutesAgo(71),
+      messages: [
+        {
+          id: "seed-11",
+          direction: "customer",
+          senderName: "Mika",
+          text: "Hej, mitt tåg blev inställt i morse och jag fick åka ett senare.",
+          ts: minutesAgo(78),
+        },
+        {
+          id: "seed-12",
+          direction: "agent",
+          senderName: "Kim",
+          text: OPENER,
+          ts: minutesAgo(77),
+        },
+        {
+          id: "seed-13",
+          direction: "agent",
+          senderName: "Kim",
+          text: "Kan du skicka bokningsnumret så tittar jag på det?",
+          ts: minutesAgo(76),
+        },
+        {
+          id: "seed-14",
+          direction: "customer",
+          senderName: "Mika",
+          text: "Det är XX9876.",
+          ts: minutesAgo(71),
+        },
+      ],
+    },
+    "600120044927": {
+      contactNo: "600120044927",
+      queue: "SJ_CI_SE_App",
+      lang: "se",
+      firstSeenAt: minutesAgo(25),
+      lastSeenAt: minutesAgo(19),
+      messages: [
+        {
+          id: "seed-15",
+          direction: "customer",
+          senderName: "Alex",
+          text: "Går det att boka om en biljett till ett senare tåg samma dag?",
+          ts: minutesAgo(25),
+        },
+        {
+          id: "seed-16",
+          direction: "agent",
+          senderName: "Kim",
+          text: OPENER,
+          ts: minutesAgo(24),
+        },
+        {
+          id: "seed-17",
+          direction: "agent",
+          senderName: "Kim",
+          text: "Ja, så länge biljetten är ombokningsbar. Vilket datum gäller det?",
+          ts: minutesAgo(22),
+        },
+        {
+          id: "seed-18",
+          direction: "customer",
+          senderName: "Alex",
+          text: "I morgon eftermiddag.",
+          ts: minutesAgo(19),
         },
       ],
     },

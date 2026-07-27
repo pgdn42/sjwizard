@@ -1,16 +1,24 @@
 // One conversation, read the way it was held: the customer down the left, our
 // side down the right, oldest at the top.
 //
-// The reason the agent's rows carry a copy button and the customer's do not is
-// what this whole page is for - a line that worked is worth keeping, and the
-// way it becomes a template is by being copied out of here. The customer's
-// lines are context, not material.
+// The reason the agent's rows carry buttons and the customer's do not is what
+// this whole page is for - a line that worked is worth keeping, and the way it
+// becomes a template is by being taken out of here. The customer's lines are
+// context, not material.
+//
+// Copy is offered on everything our side said, the bot included: a queue
+// notice is still text someone might want. Saving is offered on less than
+// that, and on exactly what the strip would count - a bubble that offers to
+// become a template while mining would never suggest it is the same bug seen
+// from the other end.
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   ChatHistoryConversation,
   ChatHistoryMessage,
+  ChatLang,
 } from "../content/capture/types";
+import { isPromotable } from "./mining";
 import {
   bubbleLabel,
   chipFor,
@@ -26,9 +34,16 @@ const COPIED_MS = 1400;
 
 interface TranscriptProps {
   conversation: ChatHistoryConversation;
+  /** Why saving is unavailable, or undefined when it is not. */
+  blockedReason?: string;
+  onPromote: (text: string, lang?: ChatLang) => void;
 }
 
-export function Transcript({ conversation }: TranscriptProps) {
+export function Transcript({
+  conversation,
+  blockedReason,
+  onPromote,
+}: TranscriptProps) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const timer = useRef<number | undefined>(undefined);
 
@@ -91,13 +106,27 @@ export function Transcript({ conversation }: TranscriptProps) {
               <div className="bubble__text">{message.text}</div>
 
               {message.direction === "agent" && (
-                <button
-                  type="button"
-                  className="bubble__copy"
-                  onClick={() => void copy(message)}
-                >
-                  {copiedId === message.id ? "Copied" : "Copy text"}
-                </button>
+                <div className="bubble__actions">
+                  <button
+                    type="button"
+                    className="bubble__action"
+                    onClick={() => void copy(message)}
+                  >
+                    {copiedId === message.id ? "Copied" : "Copy text"}
+                  </button>
+
+                  {isPromotable(message) && (
+                    <button
+                      type="button"
+                      className="bubble__action"
+                      disabled={blockedReason !== undefined}
+                      title={blockedReason}
+                      onClick={() => onPromote(message.text, conversation.lang)}
+                    >
+                      Save as template
+                    </button>
+                  )}
+                </div>
               )}
             </article>
           );
