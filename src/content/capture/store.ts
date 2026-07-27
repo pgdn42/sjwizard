@@ -60,6 +60,15 @@ export interface CaptureContext {
   captureNow: number;
 }
 
+/**
+ * Both calls read, edit and write the payload whole - and both are serialized
+ * against each other on a chain this store keeps, so two of them in flight at
+ * once can never interleave those cycles. Without that, each would snapshot the
+ * same store and the later write would put back a payload that never saw the
+ * earlier one's work: boot's sweep and the observer's first batch overlap by
+ * design, and the conversation that lost the race would only ever come back if
+ * its transcript happened to re-render. Callers may fire and forget.
+ */
 export interface HistoryStore {
   /** Stores everything in `rows` that is not stored already. */
   ingestBatch(ctx: CaptureContext, rows: ParsedRow[]): Promise<void>;
@@ -69,34 +78,61 @@ export interface HistoryStore {
 
 /** Reads and writes the captured history through `area`. */
 export function createHistoryStore(area: HistoryArea): HistoryStore {
-  return {
-    async ingestBatch(ctx, rows) {
-      // No rows is the observer's most common call by far - a re-render that
-      // touched nothing worth parsing. It must not cost a storage round trip.
-      if (rows.length === 0) return;
+  // The tail of this store's chain. Each call queues behind whatever is still
+  // in flight; a rejection is absorbed here so one bad turn cannot wedge the
+  // chain shut, while the caller still sees it.
+  let pending: Promise<unknown> = Promise.resolve();
 
-      const contactNo = contactKey(ctx.contactNo, rows[0]);
-      const store = await readStore(area);
-
-      const conversation =
-        store.conversations[contactNo] ?? openConversation(contactNo, ctx);
-      store.conversations[contactNo] = conversation;
-      upgradeQueue(conversation, ctx.queue);
-      conversation.lastSeenAt = ctx.captureNow;
-      appendRows(conversation, contactNo, rows, ctx.captureNow);
-
-      // Inside the same read-modify-write, so the sweep costs nothing of its
-      // own and cannot race the ingest it would otherwise follow.
-      prune(store, ctx.captureNow);
-      await write(area, store);
-    },
-
-    async pruneExpired(now) {
-      const store = await readStore(area);
-      if (prune(store, now) === 0) return;
-      await write(area, store);
-    },
+  const serialized = (work: () => Promise<void>): Promise<void> => {
+    const done = pending.then(work);
+    pending = done.catch(() => {});
+    return done;
   };
+
+  return {
+    ingestBatch: (ctx, rows) => serialized(() => ingest(area, ctx, rows)),
+    pruneExpired: (now) => serialized(() => sweep(area, now)),
+  };
+}
+
+async function ingest(
+  area: HistoryArea,
+  ctx: CaptureContext,
+  rows: ParsedRow[]
+): Promise<void> {
+  // No rows is the observer's most common call by far - a re-render that
+  // touched nothing worth parsing. It must not cost a storage round trip.
+  if (rows.length === 0) return;
+
+  const contactNo = contactKey(ctx.contactNo, rows[0]);
+  const store = await readStore(area);
+  // Nothing is written over a store that could not be read. Retention is the
+  // only thing allowed to delete a conversation, and writing this batch on top
+  // of an empty fallback would delete every other conversation with it - up to
+  // a whole shift, gone for good on any chat that is not currently rendering.
+  // The batch itself costs nothing: the next re-render brings it back.
+  if (!store) return;
+
+  const conversation =
+    store.conversations[contactNo] ?? openConversation(contactNo, ctx);
+  store.conversations[contactNo] = conversation;
+  upgradeQueue(conversation, ctx.queue);
+  conversation.lastSeenAt = ctx.captureNow;
+  appendRows(conversation, contactNo, rows, ctx.captureNow);
+
+  // Inside the same read-modify-write, so the sweep costs nothing of its own
+  // and cannot race the ingest it would otherwise follow.
+  prune(store, ctx.captureNow);
+  await write(area, store);
+}
+
+async function sweep(area: HistoryArea, now: number): Promise<void> {
+  const store = await readStore(area);
+  // Same rule as the ingest, and stated rather than left to fall out of the
+  // arithmetic: an unreadable store is not an empty one to write back.
+  if (!store) return;
+  if (prune(store, now) === 0) return;
+  await write(area, store);
 }
 
 /**
@@ -216,15 +252,20 @@ function emptyStore(): ChatHistoryStore {
   return { version: 1, conversations: {} };
 }
 
-async function readStore(area: HistoryArea): Promise<ChatHistoryStore> {
+/**
+ * The stored history, or null when the read itself failed - which is a
+ * different thing from reading a store that turned out to be empty or
+ * unreadable, and the only thing a caller has to refuse to write over.
+ */
+async function readStore(area: HistoryArea): Promise<ChatHistoryStore | null> {
   try {
     const stored = await area.get(HISTORY_KEY);
     return asStore(valueAt(stored, HISTORY_KEY));
   } catch (error) {
-    // Starting over loses at most one shift of transcripts. Throwing here would
-    // take the content script down with it, which costs the agent the ghost.
+    // Never rethrown: an unreadable store is a feature that is off for a turn,
+    // and throwing here would take the content script - and the ghost - with it.
     console.warn("SJ Wizard: could not read the captured chat history.", error);
-    return emptyStore();
+    return null;
   }
 }
 
@@ -311,10 +352,13 @@ export function historyArea(): HistoryArea {
  * isolated world whose window the page cannot see. Inert everywhere without a
  * DOM, which is what keeps the node tests from ever meeting it.
  *
+ * Null rather than an empty store when the read failed, so the harness can tell
+ * "nothing captured yet" from "storage would not answer".
+ *
  *   await __sjwCaptureProbe()
  */
 if (typeof window !== "undefined" && window.location?.hostname === "localhost") {
   const global = window as unknown as Record<string, unknown>;
-  global.__sjwCaptureProbe = async (): Promise<ChatHistoryStore> =>
+  global.__sjwCaptureProbe = async (): Promise<ChatHistoryStore | null> =>
     structuredClone(await readStore(historyArea()));
 }

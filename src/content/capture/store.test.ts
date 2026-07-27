@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ChatHistoryConversation, ChatHistoryStore, ParsedRow } from "./types";
-import type { CaptureContext } from "./store";
-import { createHistoryStore } from "./store";
+import type { CaptureContext, HistoryArea } from "./store";
+import { createHistoryStore, historyArea } from "./store";
 import { hash } from "./hash";
 
 // No DOM anywhere in here: the store is storage and arithmetic, and the fake
@@ -47,6 +47,24 @@ const fakeArea = (stored?: unknown) => {
 };
 
 type FakeArea = ReturnType<typeof fakeArea>;
+
+/**
+ * Makes the fake's read take a turn to come back: the value is taken now and
+ * handed over later, the way a real one crosses to the browser process and
+ * back. That gap is the whole race - a second reader that starts inside it
+ * never sees the first one's write, and writes its own view over the top.
+ */
+const slowRead = (area: FakeArea) => {
+  area.get.mockImplementation(async (key: string) => {
+    const snapshot = structuredClone(area.cells[key]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return { [key]: snapshot };
+  });
+};
+
+/** What an area is holding under the store's key, typed. */
+const readBack = async (area: HistoryArea): Promise<ChatHistoryStore> =>
+  ((await area.get(KEY)) as { [name: string]: ChatHistoryStore })[KEY];
 
 const ctx = (over: Partial<CaptureContext> = {}): CaptureContext => ({
   contactNo: CONTACT,
@@ -303,15 +321,28 @@ describe("ingestBatch", () => {
     expect(Object.keys(conversationsOf(area)).sort()).toEqual([CONTACT, "on-the-line"]);
   });
 
-  it("starts from an empty store when the read fails", async () => {
+  it("drops the batch when the read fails, rather than writing over the store", async () => {
     const warn = mutedWarn();
     const area = fakeArea();
+    const store = createHistoryStore(area);
+    await store.ingestBatch(ctx(), [row({ text: "one" })]);
+    area.set.mockClear();
+
     area.get.mockRejectedValueOnce(new Error("storage is asleep"));
+    await store.ingestBatch(ctx({ contactNo: "another", captureNow: NOW + 1000 }), [
+      row({ text: "two" }),
+    ]);
 
-    await createHistoryStore(area).ingestBatch(ctx(), [row({ text: "one" })]);
-
-    expect(storedStore(area)?.version).toBe(1);
+    // Retention is the only thing allowed to delete a conversation. A read that
+    // failed must not take down the ones it could not see - on a chat that is
+    // not currently rendering, nothing would ever bring them back.
+    expect(area.set).not.toHaveBeenCalled();
+    expect(Object.keys(conversationsOf(area))).toEqual([CONTACT]);
     expect(textsOf(area)).toEqual(["one"]);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("SJ Wizard:"),
+      expect.any(Error)
+    );
     warn.mockRestore();
   });
 
@@ -387,5 +418,102 @@ describe("pruneExpired", () => {
     const area = fakeArea();
     await createHistoryStore(area).pruneExpired(NOW);
     expect(area.set).not.toHaveBeenCalled();
+  });
+
+  it("leaves everything alone when the read fails", async () => {
+    const warn = mutedWarn();
+    const area = fakeArea();
+    const store = createHistoryStore(area);
+    // Expired, so a read that had worked would have dropped it.
+    await store.ingestBatch(ctx({ captureNow: NOW - EIGHT_HOURS - 1 }), [
+      row({ text: "one" }),
+    ]);
+    area.set.mockClear();
+    area.get.mockRejectedValueOnce(new Error("storage is asleep"));
+
+    await store.pruneExpired(NOW);
+
+    expect(area.set).not.toHaveBeenCalled();
+    expect(Object.keys(conversationsOf(area))).toEqual([CONTACT]);
+    warn.mockRestore();
+  });
+});
+
+describe("overlapping calls", () => {
+  it("does not let two batches in flight at once erase each other", async () => {
+    const area = fakeArea();
+    slowRead(area);
+    const store = createHistoryStore(area);
+
+    await Promise.all([
+      store.ingestBatch(ctx({ contactNo: "first" }), [row({ text: "one" })]),
+      store.ingestBatch(ctx({ contactNo: "second" }), [row({ text: "two" })]),
+    ]);
+
+    expect(Object.keys(conversationsOf(area))).toEqual(["first", "second"]);
+    expect(textsOf(area, "first")).toEqual(["one"]);
+    expect(textsOf(area, "second")).toEqual(["two"]);
+  });
+
+  it("keeps both messages when two batches for one conversation overlap", async () => {
+    const area = fakeArea();
+    slowRead(area);
+    const store = createHistoryStore(area);
+
+    await Promise.all([
+      store.ingestBatch(ctx(), [row({ text: "one", rawTsLabel: "07/26/26 8:44 AM" })]),
+      store.ingestBatch(ctx({ captureNow: NOW + 1000 }), [
+        row({ text: "two", rawTsLabel: "07/26/26 8:45 AM" }),
+      ]),
+    ]);
+
+    expect(textsOf(area)).toEqual(["one", "two"]);
+  });
+
+  it("does not let the boot sweep erase a batch that landed while it ran", async () => {
+    const area = fakeArea();
+    const store = createHistoryStore(area);
+    await store.ingestBatch(
+      ctx({ contactNo: "yesterday", captureNow: NOW - EIGHT_HOURS - 1 }),
+      [row({ text: "long gone" })]
+    );
+    slowRead(area);
+
+    // What boot actually does: sweep, while the observer's first batch of the
+    // conversation on screen is already on its way in.
+    await Promise.all([
+      store.ingestBatch(ctx(), [row({ text: "one" })]),
+      store.pruneExpired(NOW),
+    ]);
+
+    expect(Object.keys(conversationsOf(area))).toEqual([CONTACT]);
+    expect(textsOf(area)).toEqual(["one"]);
+  });
+});
+
+describe("historyArea", () => {
+  // There is no chrome in node, so this is the in-memory fallback the harness
+  // and the dev page run on - the one area whose promises are ours to keep.
+
+  it("hands out one area rather than a fresh empty one per call", async () => {
+    await historyArea().set({ "sjw:one-area": "written once" });
+    expect(await historyArea().get("sjw:one-area")).toEqual({
+      "sjw:one-area": "written once",
+    });
+  });
+
+  it("hands back a graph of its own, so an edit cannot reach what it stored", async () => {
+    const area = historyArea();
+    await createHistoryStore(area).ingestBatch(ctx(), [row({ text: "one" })]);
+
+    const read = await readBack(area);
+    read.conversations[CONTACT].messages.length = 0;
+    read.conversations[CONTACT].queue = "tampered";
+
+    const again = await readBack(area);
+    expect(again.conversations[CONTACT].queue).toBe(QUEUE);
+    expect(again.conversations[CONTACT].messages.map((message) => message.text)).toEqual([
+      "one",
+    ]);
   });
 });
