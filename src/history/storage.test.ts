@@ -80,6 +80,25 @@ describe("snapshotFrom", () => {
     expect(snapshot.history.conversations).toEqual({});
   });
 
+  it("drops the one conversation it cannot read and keeps its neighbours", () => {
+    // A readable store is no promise about what is filed inside it, and the
+    // page sorts on lastSeenAt and maps over messages without asking. The
+    // unreadable entry costs itself; the rest of the shift still renders.
+    const snapshot = snapshotFrom({
+      [HISTORY_KEY]: {
+        version: 1,
+        conversations: {
+          ...storedHistory.conversations,
+          "600120045302": "closed a while ago",
+          "600120045303": { contactNo: "600120045303", lastSeenAt: 2 },
+          "600120045304": { contactNo: "600120045304", messages: [] },
+        },
+      },
+    });
+
+    expect(Object.keys(snapshot.history.conversations)).toEqual(["600120045301"]);
+  });
+
   it("drops a mirror whose templates are not a list", () => {
     const snapshot = snapshotFrom({
       [TEMPLATES_KEY]: { updatedAt: "2026-07-27T06:00:00.000Z", templates: {} },

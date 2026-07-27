@@ -105,12 +105,26 @@ export function startCapture(store: HistoryStore): () => void {
     fire();
   };
 
+  /**
+   * Lets go of the panel - and takes the batch it was still holding with it.
+   *
+   * A pending debounce at this point is the last thing the transcript did
+   * before it went away, which on an interaction switch is the agent's closing
+   * message: dropping it would lose exactly the row nothing is ever going to
+   * re-render. The panel is off the page by now but still in memory, so it can
+   * be read one final time - and it must be read before the observer is
+   * disconnected and `panel` cleared, because `fire` reads both.
+   *
+   * The teardown path stays flush-free without saying so here: it sets
+   * `stopped` first, and `fire` returns on it.
+   */
   const detach = (): void => {
-    panelObserver.disconnect();
     if (debounceTimer) {
       clearTimeout(debounceTimer);
       debounceTimer = 0;
+      fire();
     }
+    panelObserver.disconnect();
     panel = null;
   };
 

@@ -112,9 +112,11 @@ export function ChatTemplateModal({
       // The panel mirrors the whole corpus whenever Firestore pushes a change,
       // but this modal is also opened from surfaces the panel is not behind -
       // and the autocomplete should know the template the moment it is saved.
-      // The helper swallows its own failures by contract, so nothing below it
-      // can be lost to a storage problem: Firestore has the save either way.
-      await upsertTemplateInMirror({ ...payload, id });
+      // Kept outside the failure path on purpose, rather than trusted to stay
+      // there: the helper swallows its own failures by contract today, and the
+      // day it stops doing so is not the day a landed Firestore save should
+      // start telling the agent it did not save.
+      await upsertTemplateInMirror({ ...payload, id }).catch(() => {});
 
       onClose();
     } catch (error) {
@@ -137,7 +139,13 @@ export function ChatTemplateModal({
   return createPortal(
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal-content" onClick={(e) => e.stopPropagation()} style={{maxWidth: '500px'}}>
-        <h2>{templateToEdit ? "Edit Chat Template" : "New Chat Template"}</h2>
+        {/*
+          Read off the id rather than off the prefill: the history page opens
+          this modal with a template that has no id yet - a mined line, filled
+          in - and that is a new template being written, not an existing one
+          being edited. `handleSave` splits on the same id.
+        */}
+        <h2>{templateToEdit?.id ? "Edit Chat Template" : "New Chat Template"}</h2>
 
         <div className="modal-form" style={{ gap: '15px' }}>
           
@@ -221,7 +229,7 @@ export function ChatTemplateModal({
         <div className="modal-actions">
           <div className="modal-actions-left">
             {isOwner && <button onClick={handleSave}>Save</button>}
-            {isOwner && templateToEdit && <button onClick={handleDelete} className="button-logout">Delete</button>}
+            {isOwner && templateToEdit?.id && <button onClick={handleDelete} className="button-logout">Delete</button>}
           </div>
           <button onClick={onClose}>Cancel</button>
         </div>

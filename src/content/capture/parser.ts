@@ -24,8 +24,17 @@ const TIMESTAMP = '[data-testid="timestamp"]';
 /** The tooltip inside it, whose aria-label is the only absolute time there is. */
 const TIMESTAMP_TOOLTIP = '[data-testid="timestamp-tooltip"]';
 
-/** Rich media in a message body: a link preview, an image, an attachment card. */
-const CARD_MEDIA = '[class*="MuiCard-root"], [role="img"]';
+/**
+ * Rich media in a message body: a link preview, an image, an attachment card.
+ * All of them render as a MUI card, which is what this looks for.
+ *
+ * A bare `[role="img"]` used to be read as one too, and it is too wide: the
+ * role is what an inline graphic beside real text carries - an emoji the
+ * workspace renders as an svg - and a row like that has a sentence in it that
+ * the transcript would otherwise lose. The card's own media area carries the
+ * role as well, so nothing about the link preview turns on it.
+ */
+const CARD_MEDIA = '[class*="MuiCard-root"]';
 
 /**
  * Reads one transcript row. Returns null for anything that is not a message

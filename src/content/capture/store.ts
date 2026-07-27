@@ -290,6 +290,13 @@ function valueAt(stored: unknown, key: string): unknown {
  * half-written, hand-edited, or left by a version that filed things
  * differently - is replaced rather than repaired: there is no migration to
  * write yet, and eight hours of transcripts is not worth guessing over.
+ *
+ * The same stance is taken one level down, per conversation: a readable
+ * envelope can still hold an entry that is not a conversation, and everything
+ * downstream of here reads its `messages` and its `lastSeenAt` without asking.
+ * One bad entry would otherwise throw inside the ingest - which the chain
+ * absorbs, quietly, on every batch from then on, so the whole capture would go
+ * dark over a neighbour it never touched.
  */
 function asStore(value: unknown): ChatHistoryStore {
   if (!value || typeof value !== "object") return emptyStore();
@@ -298,7 +305,32 @@ function asStore(value: unknown): ChatHistoryStore {
   if (!candidate.conversations || typeof candidate.conversations !== "object") {
     return emptyStore();
   }
-  return { version: 1, conversations: candidate.conversations };
+  return { version: 1, conversations: readable(candidate.conversations) };
+}
+
+/** The entries of a stored conversation map that are conversations. */
+function readable(stored: {
+  [contactNo: string]: ChatHistoryConversation;
+}): { [contactNo: string]: ChatHistoryConversation } {
+  const conversations: { [contactNo: string]: ChatHistoryConversation } = {};
+  for (const [key, conversation] of Object.entries(stored)) {
+    if (isConversation(conversation)) conversations[key] = conversation;
+  }
+  return conversations;
+}
+
+/**
+ * The two fields nothing downstream checks before using: the sweep compares
+ * `lastSeenAt`, the append maps over `messages`. The rest is left alone - a
+ * conversation missing its queue reads as one whose rail was never legible,
+ * which is a state the store writes on purpose.
+ */
+function isConversation(value: unknown): value is ChatHistoryConversation {
+  if (!value || typeof value !== "object") return false;
+  const candidate = value as Partial<ChatHistoryConversation>;
+  return (
+    Array.isArray(candidate.messages) && typeof candidate.lastSeenAt === "number"
+  );
 }
 
 /**

@@ -295,7 +295,7 @@ describe("startCapture", () => {
     expect(batches).toHaveLength(2);
   });
 
-  it("drops a batch the transcript did not stay around for", async () => {
+  it("ingests the batch the transcript was still holding when it went away", async () => {
     const { store, batches } = fakeStore();
     mountPage(TRANSCRIPT_PANEL);
     start(store);
@@ -304,11 +304,22 @@ describe("startCapture", () => {
     await settle();
     vi.advanceTimersByTime(DEBOUNCE_MS - 100);
 
+    // The interaction is closed while the debounce is still counting. The panel
+    // is off the page by now but still in memory, and the row it is holding is
+    // the last thing that chat did - nothing is ever going to re-render it.
     removePanel();
     await settle();
-    vi.advanceTimersByTime(DEBOUNCE_MS);
 
-    expect(batches).toHaveLength(1);
+    expect(batches).toHaveLength(2);
+    expect(batches[1].rows.map((row) => row.text)).toEqual([
+      BEGIN_TEXT,
+      CUSTOMER_TEXT,
+      "first",
+    ]);
+
+    // Flushed, not rescheduled: the timer it was waiting on is gone.
+    vi.advanceTimersByTime(DEBOUNCE_MS);
+    expect(batches).toHaveLength(2);
   });
 
   it("skips a row it cannot read and stores the rest of the batch", async () => {

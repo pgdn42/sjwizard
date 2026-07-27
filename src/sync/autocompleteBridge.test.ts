@@ -268,6 +268,17 @@ describe("upsertTemplateInMirror", () => {
     await expect(upsertTemplateInMirror(doc())).resolves.toBeUndefined();
   });
 
+  it("does not touch storage for a template with no id", async () => {
+    // Same rule as the canonical write, which filters the id-less out: an entry
+    // under an empty id is one no later upsert could find again.
+    const area = withStorage(mirror("a"));
+
+    await upsertTemplateInMirror(doc({ id: "" }));
+
+    expect(area.get).not.toHaveBeenCalled();
+    expect(area.set).not.toHaveBeenCalled();
+  });
+
   it("warns and returns when storage refuses the write", async () => {
     const warn = mutedWarn();
     const area = withStorage(mirror("a"));

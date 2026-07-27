@@ -260,6 +260,17 @@ export const EMPTY_TEXT_ROW = CUSTOMER_ROW.replace(
 );
 
 /**
+ * The customer row with an inline graphic in front of what they said - an emoji
+ * the workspace draws as an svg rather than a character. It carries
+ * `role="img"`, the same as a link preview's media area, and it is a whole
+ * sentence: a card check wide enough to catch this drops a real message.
+ */
+export const INLINE_IMG_ROW = CUSTOMER_ROW.replace(
+  ">Can I speak to a person?<",
+  '><svg role="img" aria-label="thumbs up" focusable="false" viewBox="0 0 20 20" width="16" height="16"></svg>That worked, thank you!<'
+);
+
+/**
  * The agent row with every MUI build hash renamed, which is what a CXone
  * release looks like from here. It has to parse exactly like the row it was
  * made from.

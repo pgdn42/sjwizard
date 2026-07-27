@@ -24,6 +24,9 @@ export function ConversationList({
   return (
     <nav className="conversation-list" aria-label="Captured conversations">
       {conversations.map((conversation) => {
+        // Carried by the selected row alone, below: `aria-current="false"` is a
+        // value in its own right - "this is a current item, of another kind" -
+        // rather than the absence the other rows mean.
         const isSelected = conversation.contactNo === selected;
         const chips = chipFor(conversation);
         return (
@@ -33,7 +36,7 @@ export function ConversationList({
             className={
               "conversation-row" + (isSelected ? " conversation-row--selected" : "")
             }
-            aria-current={isSelected}
+            aria-current={isSelected ? "true" : undefined}
             onClick={() => onSelect(conversation.contactNo)}
           >
             <span className="conversation-row__title">

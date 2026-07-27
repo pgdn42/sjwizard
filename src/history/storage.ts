@@ -13,7 +13,10 @@
 // not exist at all. Every path below either resolves to the dev seed or to
 // empty shapes; none of them throws.
 
-import type { ChatHistoryStore } from "../content/capture/types";
+import type {
+  ChatHistoryConversation,
+  ChatHistoryStore,
+} from "../content/capture/types";
 import type { ChatTemplateMirror } from "../content/autocomplete/types";
 import { seedHistory, seedMirror } from "./seed";
 
@@ -106,6 +109,13 @@ function valueAt(stored: unknown, key: string): unknown {
   return (stored as { [name: string]: unknown })[key];
 }
 
+/**
+ * The envelope check, and then the same call one level down: a payload that is
+ * readable as a store can still hold an entry that is not a conversation, and
+ * the page sorts on `lastSeenAt` and maps over `messages` without asking. One
+ * such entry would take the whole page down on a render rather than cost itself
+ * - so it is dropped here, the way the writer's own reader drops it.
+ */
 function asHistory(value: unknown): ChatHistoryStore {
   if (!value || typeof value !== "object") return emptyHistory();
   const candidate = value as Partial<ChatHistoryStore>;
@@ -113,7 +123,26 @@ function asHistory(value: unknown): ChatHistoryStore {
   if (!candidate.conversations || typeof candidate.conversations !== "object") {
     return emptyHistory();
   }
-  return { version: 1, conversations: candidate.conversations };
+  return { version: 1, conversations: readable(candidate.conversations) };
+}
+
+/** The entries of a stored conversation map that are conversations. */
+function readable(stored: {
+  [contactNo: string]: ChatHistoryConversation;
+}): { [contactNo: string]: ChatHistoryConversation } {
+  const conversations: { [contactNo: string]: ChatHistoryConversation } = {};
+  for (const [key, conversation] of Object.entries(stored)) {
+    if (isConversation(conversation)) conversations[key] = conversation;
+  }
+  return conversations;
+}
+
+function isConversation(value: unknown): value is ChatHistoryConversation {
+  if (!value || typeof value !== "object") return false;
+  const candidate = value as Partial<ChatHistoryConversation>;
+  return (
+    Array.isArray(candidate.messages) && typeof candidate.lastSeenAt === "number"
+  );
 }
 
 function asMirror(value: unknown): ChatTemplateMirror {

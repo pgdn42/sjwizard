@@ -34,12 +34,22 @@ import { sortConversations } from "./view";
 /** Signing in happens in the panel; there is nowhere to do it from here. */
 const SIGNED_OUT_HINT = "Open the SJ Wizard panel to sign in";
 
+/**
+ * Firebase takes a moment to say who is signed in, and until it has, nobody is
+ * signed out - they are unknown. Saying "open the panel to sign in" to an agent
+ * who is signed in, for the second the page takes to find out, is a lie the
+ * page would rather not tell.
+ */
+const CHECKING_HINT = "Checking sign-in…";
+
 function HistoryApp() {
   // Null until the first read comes back - which is not the same as an empty
   // history, and must not flash the empty state on the way to a full one.
   const [snapshot, setSnapshot] = useState<HistorySnapshot | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
-  const [userId, setUserId] = useState<string | null>(null);
+  // Three states, not two: a uid, `null` for resolved-signed-out, and
+  // `undefined` for the moment before the first auth callback lands.
+  const [userId, setUserId] = useState<string | null | undefined>(undefined);
   // The line being promoted, as the modal's prefill. Null is closed.
   const [promotion, setPromotion] = useState<ChatTemplateData | null>(null);
 
@@ -73,6 +83,12 @@ function HistoryApp() {
     return () => unsubscribe();
   }, []);
 
+  // Signing out with the modal open leaves a prefill nobody can save - and the
+  // modal itself is already gone, because it needs a uid to render.
+  useEffect(() => {
+    if (userId === null) setPromotion(null);
+  }, [userId]);
+
   const conversations = useMemo(
     () =>
       snapshot
@@ -89,10 +105,17 @@ function HistoryApp() {
     [snapshot]
   );
 
-  const blockedReason = userId === null ? SIGNED_OUT_HINT : undefined;
+  // Undefined is what leaves the save buttons alone; both other states disable
+  // them, and only one of them blames the agent for it.
+  const blockedReason =
+    userId === null
+      ? SIGNED_OUT_HINT
+      : userId === undefined
+        ? CHECKING_HINT
+        : undefined;
 
   const promote = (text: string, lang?: ChatLang) => {
-    if (userId === null) return;
+    if (!userId) return;
     setPromotion(promotionPrefill(text, lang, userId));
   };
 

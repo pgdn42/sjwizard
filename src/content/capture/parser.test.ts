@@ -12,6 +12,7 @@ import {
   EMPTY_TEXT_ROW,
   HEADER,
   IMPOSSIBLE_TS_ROW,
+  INLINE_IMG_ROW,
   MESSAGE_LIST,
   NAMED_CUSTOMER_ROW,
   OUTER_WRAPPED_CUSTOMER_ROW,
@@ -134,6 +135,19 @@ describe("parseRow", () => {
 
   it("drops a link-preview card row", () => {
     expect(parseRow(rowOf(CARD_ROW))).toBeNull();
+  });
+
+  it("keeps a row whose body holds an inline graphic beside real text", () => {
+    // What is dropped is a body that is a card and nothing else. An emoji
+    // rendered as an svg carries the same role the card's media area does, and
+    // the sentence next to it is the message.
+    expect(parseRow(rowOf(INLINE_IMG_ROW))).toEqual({
+      direction: "customer",
+      senderName: "",
+      text: "That worked, thank you!",
+      rawTsLabel: "07/26/26 8:44 AM",
+      parsedTs: expect.any(Number),
+    });
   });
 
   it("drops a row whose body rendered nothing but whitespace", () => {

@@ -93,10 +93,18 @@ export function toMirrorTemplate(
  *
  * Best-effort by contract, and never throws: Firestore is the source of truth,
  * so a storage problem here must not fail a save that has already landed.
+ *
+ * Templates without an id are dropped, the same as in the canonical write. The
+ * type says there is always one, and callers who have just saved a doc do have
+ * one - but an id is what the matcher keys a completion on and what the next
+ * upsert finds an entry by, so an empty one would put an entry in the mirror
+ * that no later write could ever reach again.
  */
 export async function upsertTemplateInMirror(
   t: ChatTemplateData & { id: string }
 ): Promise<void> {
+  if (!t.id) return;
+
   const area = localArea();
   if (!area) return;
 

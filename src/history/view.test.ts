@@ -188,6 +188,13 @@ describe("timeRange", () => {
     );
   });
 
+  it("dates both ends once the conversation crosses midnight", () => {
+    // Undated, this reads as a chat that ran backwards.
+    expect(
+      timeRange([message({ ts: at(23, 59, 27) }), message({ ts: at(0, 3, 28) })])
+    ).toBe("27 Jul 23:59–28 Jul 00:03");
+  });
+
   it("says nothing about a conversation with no messages", () => {
     expect(timeRange([])).toBe("");
   });

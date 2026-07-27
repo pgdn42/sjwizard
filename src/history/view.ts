@@ -90,6 +90,10 @@ export function chipFor(conversation: ChatHistoryConversation): string[] {
  * When a conversation ran, as `HH:MM–HH:MM`. Read off the earliest and latest
  * timestamps rather than the ends of the array, so it does not depend on the
  * caller having sorted first.
+ *
+ * Both ends get dated when they fall on different days - `27 Jul 23:59–28 Jul
+ * 00:03` - for the same reason the bubbles do: a bare `08:44–00:03` reads as a
+ * chat that went backwards, and the sidebar is where that lands first.
  */
 export function timeRange(messages: ChatHistoryMessage[]): string {
   if (messages.length === 0) return "";
@@ -101,7 +105,8 @@ export function timeRange(messages: ChatHistoryMessage[]): string {
     if (message.ts > latest) latest = message.ts;
   }
 
-  return clockTime(earliest) + "–" + clockTime(latest);
+  const dated = calendarDay(earliest) !== calendarDay(latest);
+  return formatBubbleTime(earliest, dated) + "–" + formatBubbleTime(latest, dated);
 }
 
 /**

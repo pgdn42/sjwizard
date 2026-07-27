@@ -81,6 +81,21 @@ const row = (over: Partial<ParsedRow> = {}): ParsedRow => ({
   ...over,
 });
 
+/**
+ * A stored conversation this build can read, filed under "kept-alone". The
+ * neighbour in the cases about entries it cannot read.
+ */
+const kept = (): ChatHistoryConversation => ({
+  contactNo: "kept-alone",
+  queue: QUEUE,
+  lang: "en",
+  firstSeenAt: NOW,
+  lastSeenAt: NOW,
+  messages: [
+    { id: "m1", direction: "customer", senderName: "", text: "still here", ts: NOW },
+  ],
+});
+
 const storedStore = (area: FakeArea) => area.cells[KEY] as ChatHistoryStore | undefined;
 
 const conversationsOf = (area: FakeArea) => storedStore(area)?.conversations ?? {};
@@ -379,6 +394,51 @@ describe("ingestBatch", () => {
     expect(storedStore(area)?.version).toBe(1);
     expect(Object.keys(conversationsOf(area))).toEqual([CONTACT]);
     expect(textsOf(area)).toEqual(["one"]);
+  });
+
+  it("drops a stored entry that is not a conversation and carries on", async () => {
+    // A readable envelope is no promise about what is filed inside it, and the
+    // ingest reads a conversation's messages and its lastSeenAt without asking.
+    // An entry it cannot read is dropped on the way in, exactly as the envelope
+    // is: a batch that threw here would be absorbed by the chain and lost
+    // silently, on this batch and on every one after it.
+    const area = fakeArea({ version: 1, conversations: { [CONTACT]: 7 } });
+    const store = createHistoryStore(area);
+
+    await expect(
+      store.ingestBatch(ctx(), [row({ text: "one" })])
+    ).resolves.toBeUndefined();
+    expect(textsOf(area)).toEqual(["one"]);
+
+    // And the store is still taking batches, rather than wedged on the first.
+    await store.ingestBatch(ctx({ captureNow: NOW + 1000 }), [
+      row({ text: "one" }),
+      row({ text: "two" }),
+    ]);
+    expect(textsOf(area)).toEqual(["one", "two"]);
+  });
+
+  it.each([
+    { what: "is not an object", entry: "yesterday" },
+    { what: "holds no messages array", entry: { contactNo: CONTACT, lastSeenAt: NOW } },
+    {
+      what: "holds no last-seen time",
+      entry: { contactNo: CONTACT, messages: [] },
+    },
+  ])("drops a stored conversation that $what", async ({ entry }) => {
+    const area = fakeArea({
+      version: 1,
+      conversations: { "kept-alone": kept(), broken: entry },
+    });
+
+    await createHistoryStore(area).ingestBatch(ctx(), [row({ text: "one" })]);
+
+    // The neighbour is untouched: one unreadable entry costs only itself.
+    expect(Object.keys(conversationsOf(area)).sort()).toEqual([
+      CONTACT,
+      "kept-alone",
+    ]);
+    expect(textsOf(area, "kept-alone")).toEqual(["still here"]);
   });
 });
 
