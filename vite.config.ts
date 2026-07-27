@@ -9,6 +9,7 @@ export default defineConfig({
       // Define multiple entry points
       input: {
         main: "index.html",
+        history: "history.html",
         content: "src/content/index.ts",
         cxone: "src/content/cxone.ts",
         cxoneTest: "cxone-test.html",
