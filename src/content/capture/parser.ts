@@ -46,20 +46,27 @@ const CARD_MEDIA = '[class*="MuiCard-root"]';
  * list puts around it - the observer sees whichever one the workspace mutated.
  */
 export function parseRow(el: Element): ParsedRow | null {
-  const body = rowBody(el);
+  const sender = senderBlock(el);
+  if (!sender) return null;
+  const body = rowBody(sender);
   if (!body) return null;
 
-  const content = findContentArea(body);
+  const timestamp = body.querySelector(TIMESTAMP);
+  const content = findContentArea(body, sender, timestamp);
   if (!content) return null;
   if (containsMatch(content, CARD_MEDIA)) return null;
+  // A quick-reply widget: the bot's "Ja, gärna / Nej, tack" list, or a link
+  // rendered as a button list. Nothing here was typed by anyone, and reading it
+  // would store the button captions run together as if they were a message.
+  if (content.querySelector("button")) return null;
 
   const text = textOf(content);
   if (!text) return null;
 
   const label = tooltipLabel(body);
   const row: ParsedRow = {
-    direction: readDirection(body),
-    senderName: readSenderName(body),
+    direction: readDirection(timestamp),
+    senderName: readSenderName(sender),
     text,
     parsedTs: label === null ? null : parseTsLabel(label),
   };
@@ -70,15 +77,48 @@ export function parseRow(el: Element): ParsedRow | null {
 }
 
 /**
- * The element the rest of the parse is scoped to: the wrapper that holds the
- * sender block directly. More than one sender block means we were handed a
+ * How far above the sender block a row body is looked for. Both shapes the
+ * workspace has shipped sit within two; the bound is what stops a transcript
+ * rendering a single row from walking this up into the page itself.
+ */
+const MAX_ROW_DEPTH = 4;
+
+/**
+ * The one sender block in `el` - which may be `el` itself, since the observer
+ * hands over whichever element it found. More than one means we were given a
  * list of rows rather than a row, and none of the reads below would mean
  * anything on it.
  */
-function rowBody(el: Element): Element | null {
+function senderBlock(el: Element): Element | null {
+  if (el.matches(SENDER_BLOCK)) return el;
   const blocks = el.querySelectorAll(SENDER_BLOCK);
-  if (blocks.length !== 1) return null;
-  return blocks[0].parentElement;
+  return blocks.length === 1 ? blocks[0] : null;
+}
+
+/**
+ * The element the rest of the parse is scoped to: the wrapper holding this
+ * row's sender block, message text and timestamp together.
+ *
+ * Found by walking up rather than by assuming a depth, because the workspace
+ * has shipped two different nestings of the same row - the sender block sat
+ * beside the message text in one release and one wrapper below it in the next,
+ * which silently cost us every row on the page (2026-07-27). The timestamp is
+ * what marks the right ancestor: it is the last thing in a row and the first
+ * thing a wrapper too small to be the row is missing. Failing that - a row that
+ * rendered no timestamp at all - the highest ancestor still holding exactly one
+ * sender block is the row, because the one above it holds the whole list.
+ */
+function rowBody(sender: Element): Element | null {
+  let candidate: Element | null = sender.parentElement;
+  let highest: Element | null = null;
+
+  for (let depth = 0; candidate && depth < MAX_ROW_DEPTH; depth += 1) {
+    if (candidate.querySelectorAll(SENDER_BLOCK).length !== 1) break;
+    highest = candidate;
+    if (candidate.querySelector(TIMESTAMP)) return candidate;
+    candidate = candidate.parentElement;
+  }
+  return highest;
 }
 
 /**
@@ -91,8 +131,7 @@ function rowBody(el: Element): Element | null {
  * wrong in that direction would put words in the agent's mouth - so it reads
  * as the customer's.
  */
-function readDirection(body: Element): ChatDirection {
-  const timestamp = body.querySelector(TIMESTAMP);
+function readDirection(timestamp: Element | null): ChatDirection {
   const block = timestamp?.parentElement;
   if (!block) return "customer";
   const check = Array.from(block.children).find(
@@ -106,30 +145,41 @@ function readDirection(body: Element): ChatDirection {
  * space there, which is a blank sender and not a name. Only the edges are
  * trimmed: what a customer put inside their own display name is theirs.
  */
-function readSenderName(body: Element): string {
-  const block = body.querySelector(SENDER_BLOCK);
-  const name = block
-    ? Array.from(block.children).find(
-        (child) => child.tagName.toLowerCase() === "div"
-      )
-    : null;
+function readSenderName(sender: Element): string {
+  const name = Array.from(sender.children).find(
+    (child) => child.tagName.toLowerCase() === "div"
+  );
   return name ? textOf(name) : "";
 }
 
 /**
- * The row body holds, in order: the sender block, the message content, an
- * often-empty status area, and the timestamp block. Only two of those four can
- * be named from the markup, so the content is found as the first child that is
- * neither of them and has something rendered in it - the status area is a bare
- * div distinguished by nothing but a build hash, and hashes are exactly what
- * this parser refuses to read.
+ * The message text's container: the first element in the row, in document
+ * order, that is neither part of the sender block nor part of the timestamp -
+ * and is not merely a wrapper around one of them.
+ *
+ * Every descendant is considered rather than only the row's direct children,
+ * because how deeply the workspace wraps a message has changed under us once
+ * already and the reading survives it either way: whichever level the text
+ * actually sits at, it is the first thing reached that is outside both of the
+ * two blocks a row can name. The two `contains` tests in each direction are
+ * what keep a name inside the sender block, or the "13 minutes ago" inside the
+ * timestamp, from being read as the message.
  */
-function findContentArea(body: Element): Element | null {
-  for (const child of Array.from(body.children)) {
-    if (containsMatch(child, SENDER_BLOCK)) continue;
-    if (containsMatch(child, TIMESTAMP)) continue;
-    if (!textOf(child)) continue;
-    return child;
+function findContentArea(
+  body: Element,
+  sender: Element,
+  timestamp: Element | null
+): Element | null {
+  for (const el of Array.from(body.querySelectorAll("*"))) {
+    if (el === sender || sender.contains(el) || el.contains(sender)) continue;
+    if (
+      timestamp &&
+      (el === timestamp || timestamp.contains(el) || el.contains(timestamp))
+    ) {
+      continue;
+    }
+    if (!textOf(el)) continue;
+    return el;
   }
   return null;
 }

@@ -8,6 +8,8 @@ import {
   CARD_ROW,
   CHAT_CARD,
   CUSTOMER_ROW,
+  DEEP_NESTED_AGENT_ROW,
+  DEEP_NESTED_CUSTOMER_ROW,
   EMAIL_CARD,
   EMPTY_TEXT_ROW,
   HEADER,
@@ -17,6 +19,7 @@ import {
   NAMED_CUSTOMER_ROW,
   OUTER_WRAPPED_CUSTOMER_ROW,
   QUEUELESS_CHAT_CARD,
+  QUICK_REPLY_ROW,
   RELATIVE_TS_ROW,
   RENAMED_HASH_ROW,
   SECOND_CHAT_CARD,
@@ -290,6 +293,44 @@ describe("readQueue", () => {
     // Its data-testid starts with `interaction-` as well.
     expect(readQueue(rootOf(TRANSCRIPT_PANEL))).toBe("");
     expect(readQueue(rootOf(TRANSCRIPT_PANEL, CHAT_CARD))).toBe("SJ_CI_EN_App");
+  });
+});
+
+describe("parseRow across workspace nestings", () => {
+  // The 2026-07-27 release moved the message text one level above the sender
+  // block. Reading it by depth found nothing and dropped every row on the page
+  // in silence; these hold the parser to finding the row by walking instead.
+  it("reads a customer message in the deeper nesting", () => {
+    const row = parseRow(rowOf(DEEP_NESTED_CUSTOMER_ROW));
+    expect(row).toEqual({
+      direction: "customer",
+      senderName: "Jeannette",
+      text: "jag är priomedlem hur registrerar jag det",
+      parsedTs: new Date(2026, 6, 27, 7, 57).getTime(),
+      rawTsLabel: "07/27/26 7:57 AM",
+    });
+  });
+
+  it("reads the agent's own message in the deeper nesting", () => {
+    const row = parseRow(rowOf(DEEP_NESTED_AGENT_ROW));
+    expect(row?.direction).toBe("agent");
+    expect(row?.senderName).toBe("Daniel Klemetti");
+    expect(row?.text).toBe(
+      "Hejsan du chattar med Daniel.\nOm du är inloggad så kan du klicka på din profil."
+    );
+  });
+
+  it("reads the same row whichever wrapper the observer hands over", () => {
+    const outer = parseRow(rowOf(DEEP_NESTED_CUSTOMER_ROW));
+    const inner = parseRow(
+      rowOf(DEEP_NESTED_CUSTOMER_ROW).querySelector(".placeIcontoRight")!
+        .parentElement!
+    );
+    expect(inner).toEqual(outer);
+  });
+
+  it("drops a quick-reply widget instead of storing its buttons as a message", () => {
+    expect(parseRow(rowOf(QUICK_REPLY_ROW))).toBeNull();
   });
 });
 

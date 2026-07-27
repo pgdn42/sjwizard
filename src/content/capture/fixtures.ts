@@ -305,6 +305,79 @@ export const OUTER_WRAPPED_CUSTOMER_ROW = `<div class="MuiBox-root css-0">
   </div>
 </div>`;
 
+/**
+ * The nesting the workspace shipped on 2026-07-27, taken from the live page: a
+ * row whose sender block sits alone inside its own wrapper, with the message,
+ * the status area and the timestamp one level above it as that wrapper's
+ * siblings. The release before this one put all four together (`CUSTOMER_ROW`).
+ *
+ * This is the shape that cost us every row on the page - the parser looked for
+ * the message among the sender block's siblings, found nothing, and dropped the
+ * whole transcript without a word. Both shapes are fixtures now, and the parser
+ * finds the row body by walking rather than by depth, so a third one costs
+ * nothing.
+ */
+export const DEEP_NESTED_CUSTOMER_ROW = `<div class="MuiBox-root css-0">
+  <div class="MuiBox-root css-1sowyjy">
+    <div class="MuiBox-root css-qo2t75">
+      <div class="placeIcontoRight" style="display: inline-flex;"><div>Jeannette</div>${tagPopover("Jeannette 0 tag")}</div>
+    </div>
+    <div class="MuiBox-root css-fa7ybv">
+      <div class="MuiBox-root css-1ufe6cl">
+        <div class="MuiBox-root css-s5zfgo"><div class="css-z1809q">jag är priomedlem hur registrerar jag det </div></div>
+      </div>
+    </div>
+    <div class="MuiBox-root css-h2vtuw"></div>
+    <div class="MuiBox-root css-0">
+      <div class="MuiBox-root css-1g21ep6" data-testid="timestamp" aria-live="off"><div aria-label="07/27/26 7:57 AM" data-testid="timestamp-tooltip" locale="en-US" class=""><p class="MuiTypography-root MuiTypography-inherit css-1uk1gs8">12 minutes ago</p></div></div>
+    </div>
+  </div>
+</div>`;
+
+/** The same nesting, outbound: the agent's own line, delivered check and all. */
+export const DEEP_NESTED_AGENT_ROW = `<div class="MuiBox-root css-0">
+  <div class="MuiBox-root css-1sowyjy">
+    <div class="MuiBox-root css-10gqt5m">
+      <div class="placeIcontoRight" style="display: inline-flex;"><div>Daniel Klemetti</div>${tagPopover("Daniel Klemetti 0 tag")}</div>
+    </div>
+    <div class="MuiBox-root css-fa7ybv">
+      <div class="MuiBox-root css-0"><div class="MuiBox-root css-1tujgzb"><div class="css-z1809q">Hejsan du chattar med Daniel.
+Om du är inloggad så kan du klicka på din profil.</div></div></div>
+    </div>
+    <div class="MuiBox-root css-1n5i6fj"></div>
+    <div class="MuiBox-root css-1rc505s">${DELIVERED_CHECK}
+      <div class="MuiBox-root css-1tp4s51" data-testid="timestamp" aria-live="off"><div aria-label="07/27/26 8:05 AM" data-testid="timestamp-tooltip" locale="en-US" class=""><p class="MuiTypography-root MuiTypography-inherit css-1uk1gs8">5 minutes ago</p></div></div>
+    </div>
+  </div>
+</div>`;
+
+/**
+ * A bot quick-reply widget in the deep nesting: no message of its own, just the
+ * buttons the customer is being offered. Nobody typed "Ja, gärnaNej, tack", so
+ * storing it as a message would put words in the bot's mouth and, worse, feed
+ * them to the template miner.
+ */
+export const QUICK_REPLY_ROW = `<div class="MuiBox-root css-0">
+  <div class="MuiBox-root css-1sowyjy">
+    <div class="MuiBox-root css-10gqt5m">
+      <div class="placeIcontoRight" style="display: inline-flex;"><div> </div>${tagPopover("  0 tag")}</div>
+    </div>
+    <div class="MuiBox-root css-fa7ybv">
+      <div class="MuiBox-root css-1tujgzb" style="padding: 0px; max-width: 70%;">
+        <div class="MuiBox-root css-dfheg9">
+          <ul class="MuiList-root MuiList-padding css-gitbx6">
+            <li class="MuiListItem-root css-15rp6g4"><button class="MuiButtonBase-root MuiButton-root css-1exjcs8" type="button" disabled=""><span class="MuiTypography-root css-o3lxw9">Ja, gärna</span></button></li>
+            <li class="MuiListItem-root css-15rp6g4"><button class="MuiButtonBase-root MuiButton-root css-1exjcs8" type="button" disabled=""><span class="MuiTypography-root css-o3lxw9">Nej, tack</span></button></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+    <div class="MuiBox-root css-1rc505s">${DELIVERED_CHECK}
+      <div class="MuiBox-root css-1tp4s51" data-testid="timestamp" aria-live="off"><div aria-label="07/27/26 8:03 AM" data-testid="timestamp-tooltip" locale="en-US" class=""><p>6 minutes ago</p></div></div>
+    </div>
+  </div>
+</div>`;
+
 /** The aria-live region the rows are appended to: several rows, not one. */
 export const MESSAGE_LIST = `<div class="MuiBox-root css-1kwf7iw" aria-live="polite">
   ${SYSTEM_BEGIN_ROW}
