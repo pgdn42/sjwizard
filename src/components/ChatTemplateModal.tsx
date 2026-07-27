@@ -7,6 +7,7 @@ import {
   deleteDocument
 } from "../services/firestoreService"; // Using your service
 import { parseTriggers } from "../utils/triggerParse";
+import { upsertTemplateInMirror } from "../sync/autocompleteBridge";
 
 /**
  * The trigger fields as one line of text for the input. The declared type says
@@ -97,14 +98,24 @@ export function ChatTemplateModal({
     };
 
     try {
+      let id: string;
       if (templateToEdit && templateToEdit.id) {
         await updateDocument("chatTemplates", templateToEdit.id, payload);
+        id = templateToEdit.id;
       } else {
-        await addDocument("chatTemplates", {
+        id = await addDocument("chatTemplates", {
           ...payload,
           createdAt: new Date().toISOString(),
         });
       }
+
+      // The panel mirrors the whole corpus whenever Firestore pushes a change,
+      // but this modal is also opened from surfaces the panel is not behind -
+      // and the autocomplete should know the template the moment it is saved.
+      // The helper swallows its own failures by contract, so nothing below it
+      // can be lost to a storage problem: Firestore has the save either way.
+      await upsertTemplateInMirror({ ...payload, id });
+
       onClose();
     } catch (error) {
       console.error("Error saving template:", error);

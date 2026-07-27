@@ -49,6 +49,20 @@ const FlagGB = () => (
 type ClickMode = "copy" | "insert";
 const CLICK_MODE_KEY = "sjwizard-chat-click-mode";
 
+/**
+ * The captured chat history lives on an extension page of its own, and an
+ * extension page can only be opened through the tabs API - which is absent when
+ * the panel is run as a plain browser tab in development. The button hides
+ * itself there rather than offering a control that cannot do anything.
+ */
+function canOpenHistory(): boolean {
+  if (typeof chrome === "undefined") return false;
+  return (
+    typeof chrome?.tabs?.create === "function" &&
+    typeof chrome?.runtime?.getURL === "function"
+  );
+}
+
 interface SortableChatRowProps {
   id: string;
   index: number;
@@ -288,6 +302,12 @@ export function ChatModule({
     setIsModalOpen(true);
   };
 
+  // Curating captured messages is a between-chats activity and wants the room a
+  // side panel does not have, so the history opens as a full page of its own.
+  const openHistory = () => {
+    chrome.tabs.create({ url: chrome.runtime.getURL("history.html") });
+  };
+
   // --- Keyboard Navigation Handler ---
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (filteredTemplates.length === 0) return;
@@ -439,6 +459,15 @@ export function ChatModule({
         >
           <span style={{ fontSize: "20px", lineHeight: 1 }}>&#x2726;</span>
         </button>
+        {canOpenHistory() && (
+          <button
+            className="button-svg"
+            title="Chat history (opens in a new tab)"
+            onClick={openHistory}
+          >
+            <span style={{ fontSize: "20px", lineHeight: 1 }}>&#x21BA;</span>
+          </button>
+        )}
         <button
           className="button-svg"
           title="Add New Chat Template"

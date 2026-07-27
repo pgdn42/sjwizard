@@ -32,11 +32,8 @@ function localArea(): chrome.storage.LocalStorageArea | null {
 /**
  * Writes the chat-template corpus to storage. `sorted` must already be in
  * panel display order - the order carries ranking priority downstream.
- * Templates without an id are dropped. Text is passed through untrimmed; the
- * only normalization is coalescing a missing field to its empty value, because
- * legacy Firestore docs can lack labelEN/contentEN and the autocomplete
- * metadata, and chrome.storage would drop the undefined-valued keys, leaving a
- * payload that breaks the MirrorTemplate contract the content script relies on.
+ * Templates without an id are dropped. This is the canonical write: whatever a
+ * single-template upsert left behind, the next one of these replaces.
  */
 export async function mirrorChatTemplates(
   sorted: ChatTemplateData[]
@@ -46,22 +43,7 @@ export async function mirrorChatTemplates(
 
   const templates: MirrorTemplate[] = sorted
     .filter((t): t is ChatTemplateData & { id: string } => Boolean(t.id))
-    .map((t) => ({
-      id: t.id,
-      labelSE: t.labelSE ?? "",
-      contentSE: t.contentSE ?? "",
-      labelEN: t.labelEN ?? "",
-      contentEN: t.contentEN ?? "",
-      // Docs written before the autocomplete metadata existed lack these
-      // fields; they are coalesced rather than omitted, so the payload always
-      // satisfies the MirrorTemplate contract. Trigger text is passed through
-      // as-is - the modal saves it already cleaned and the matcher normalizes
-      // again at index build - but anything that is not a string is dropped,
-      // because it could never match a typed window anyway.
-      completeWhole: t.completeWhole ?? false,
-      triggersSE: stringsOnly(t.triggersSE),
-      triggersEN: stringsOnly(t.triggersEN),
-    }));
+    .map(toMirrorTemplate);
 
   const payload: ChatTemplateMirror = {
     updatedAt: new Date().toISOString(),
@@ -73,6 +55,98 @@ export async function mirrorChatTemplates(
   } catch (error) {
     console.warn("SJ Wizard: could not mirror chat templates.", error);
   }
+}
+
+/**
+ * One Firestore doc as the mirror carries it. Text is passed through untrimmed;
+ * the only normalization is coalescing a missing field to its empty value,
+ * because legacy Firestore docs can lack labelEN/contentEN and the autocomplete
+ * metadata, and chrome.storage would drop the undefined-valued keys, leaving a
+ * payload that breaks the MirrorTemplate contract the content script relies on.
+ *
+ * Trigger text is passed through as-is - the modal saves it already cleaned and
+ * the matcher normalizes again at index build - but anything that is not a
+ * string is dropped, because it could never match a typed window anyway.
+ *
+ * Exported for its unit tests; the two writers in this module are its callers.
+ */
+export function toMirrorTemplate(
+  t: ChatTemplateData & { id: string }
+): MirrorTemplate {
+  return {
+    id: t.id,
+    labelSE: t.labelSE ?? "",
+    contentSE: t.contentSE ?? "",
+    labelEN: t.labelEN ?? "",
+    contentEN: t.contentEN ?? "",
+    completeWhole: t.completeWhole ?? false,
+    triggersSE: stringsOnly(t.triggersSE),
+    triggersEN: stringsOnly(t.triggersEN),
+  };
+}
+
+/**
+ * Mirrors one saved template on its own, without waiting for the panel's full
+ * re-mirror: a template can be saved from a surface the panel is not watching -
+ * the history page promotes one with the panel closed - and the agent expects
+ * the autocomplete to know it by the time they are back in the chat.
+ *
+ * Best-effort by contract, and never throws: Firestore is the source of truth,
+ * so a storage problem here must not fail a save that has already landed.
+ */
+export async function upsertTemplateInMirror(
+  t: ChatTemplateData & { id: string }
+): Promise<void> {
+  const area = localArea();
+  if (!area) return;
+
+  try {
+    const stored = await area.get(CHAT_TEMPLATES_KEY);
+    const payload = upsertIntoPayload(
+      stored?.[CHAT_TEMPLATES_KEY],
+      toMirrorTemplate(t)
+    );
+    await area.set({ [CHAT_TEMPLATES_KEY]: payload });
+  } catch (error) {
+    console.warn("SJ Wizard: could not mirror the saved chat template.", error);
+  }
+}
+
+/**
+ * The stored payload with one template written into it: over the entry that
+ * carries the same id, in the place it already occupies, or appended at the end
+ * - last is lowest ranking priority, which is the honest position for a
+ * template whose place in the panel's order this write cannot know.
+ *
+ * Anything that is not a readable payload is replaced by a one-template mirror.
+ * That is the correct state rather than merely a safe one: the panel has never
+ * mirrored, so one template is more corpus than the content script had, and the
+ * next panel open writes the canonical list over it.
+ *
+ * Every other entry is carried across untouched - not re-mapped, not filtered,
+ * not even the unreadable ones, which are the reader's to skip and not this
+ * write's to rewrite. Pure, and exported for its unit tests.
+ */
+export function upsertIntoPayload(
+  payload: unknown,
+  t: MirrorTemplate
+): ChatTemplateMirror {
+  const templates = [...storedTemplates(payload)];
+  // The list comes out of storage, where a half-written entry can be anything
+  // at all, so the lookup reads an id off it rather than trusting one.
+  const index = templates.findIndex((entry) => entry?.id === t.id);
+
+  if (index === -1) templates.push(t);
+  else templates[index] = t;
+
+  return { updatedAt: new Date().toISOString(), templates };
+}
+
+/** The template list inside a stored payload, or none when there is not one. */
+function storedTemplates(payload: unknown): MirrorTemplate[] {
+  if (!payload || typeof payload !== "object") return [];
+  const candidate = payload as Partial<ChatTemplateMirror>;
+  return Array.isArray(candidate.templates) ? candidate.templates : [];
 }
 
 /** A trigger list off a Firestore doc: the strings in it, and nothing else. */
