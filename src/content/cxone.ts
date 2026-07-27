@@ -1,7 +1,7 @@
 // SJ Wizard - CXone Agent content script.
 // Receives chat template text from the side panel and inserts it into the
-// chat reply box of the CXone Agent Workspace, and runs the ghost-text
-// autocomplete on top of that same reply box.
+// chat reply box of the CXone Agent Workspace, runs the ghost-text autocomplete
+// on top of that same reply box, and captures the chat transcript beside it.
 //
 // This file is also loaded as a plain page script by the localhost harness,
 // where none of the extension APIs exist - so every chrome.* access is
@@ -14,6 +14,8 @@ import {
   storageProvider,
 } from "./autocomplete/corpus";
 import { insertTextAtCaret } from "./autocomplete/insert";
+import { startCapture } from "./capture/observer";
+import { createHistoryStore, historyArea } from "./capture/store";
 
 const isVisible = (el: HTMLElement): boolean => {
   const rect = el.getBoundingClientRect();
@@ -140,6 +142,21 @@ const bootAutocomplete = async (): Promise<void> => {
   }
 };
 
+/**
+ * Starts capturing the chat transcript: one store for the tab, a sweep of
+ * whatever the last shift left behind, and the observer that feeds it.
+ *
+ * Exactly one store, because its calls are serialized on the instance - the
+ * sweep and the observer's first batch overlap by design, and a second store
+ * would let them race for the payload they both rewrite whole. Both calls are
+ * fire and forget, which is the contract the store states.
+ */
+const bootCapture = (): void => {
+  const store = createHistoryStore(historyArea());
+  void store.pruneExpired(Date.now());
+  startCapture(store);
+};
+
 if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (message?.type === "INSERT_CHAT_TEXT" && typeof message.payload === "string") {
@@ -152,4 +169,14 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
   });
 }
 
-if (claimBoot()) void bootAutocomplete();
+if (claimBoot()) {
+  void bootAutocomplete();
+  // Its own guard, after the ghost and never in front of it: the capture is a
+  // passive reader, and nothing it can fail at is worth costing the agent the
+  // feature they actually type against.
+  try {
+    bootCapture();
+  } catch (error) {
+    console.warn("SJ Wizard: chat capture did not start.", error);
+  }
+}
