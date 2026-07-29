@@ -140,10 +140,12 @@ function HistoryApp() {
         )}
       </header>
 
+      {/* What comes back is the wording the agent picked out of the card, which
+          for a line said only one way is the card's own. */}
       <SuggestionStrip
         suggestions={suggestions}
         blockedReason={blockedReason}
-        onPromote={(suggestion) => promote(suggestion.text, suggestion.lang)}
+        onPromote={(variant) => promote(variant.text, variant.lang)}
       />
 
       {snapshot === null ? (

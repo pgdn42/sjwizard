@@ -118,24 +118,42 @@ button {
   color: var(--color-placeholder);
 }
 
-/* Ten cards at most, and the row scrolls rather than the page. */
+/* Ten cards at most, and the row scrolls rather than the page. Cards are held
+ * to the top so that the one standing open grows downwards on its own, instead
+ * of stretching every card beside it to its height. */
 .suggestions__row {
   display: flex;
+  align-items: flex-start;
   gap: 8px;
   overflow-x: auto;
   padding-bottom: 4px;
 }
 
+/* A column, though a closed card is only ever one row of it. */
 .suggestion {
   flex: 0 0 auto;
   display: flex;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
+  gap: 6px;
   max-width: 420px;
   padding: 6px 8px;
   background-color: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--border-radius);
+}
+
+/* The line the card is closed down to. On a card with wordings to show it is a
+ * button rather than a div - the whole line is the toggle - so the reset below
+ * is what keeps the two identical to look at. */
+.suggestion__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  text-align: left;
+  color: inherit;
+  background: none;
+  border: none;
 }
 
 .suggestion__text {
@@ -177,6 +195,44 @@ button {
 .bubble__action:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+/* Where the Save button would be on a card that stands for several wordings.
+ * Quieter than a Save, because it does nothing but show what is underneath. */
+.suggestion__toggle {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  font-size: 0.72rem;
+  white-space: nowrap;
+  color: var(--color-placeholder);
+  border: 1px solid var(--color-border);
+  border-radius: var(--border-radius);
+  transition: color var(--transition-speed),
+    border-color var(--transition-speed);
+}
+
+.suggestion__head--toggle:hover .suggestion__toggle {
+  color: var(--color-text);
+  border-color: var(--color-primary);
+}
+
+/* The wordings, under the card's line and never beside it: the strip stays one
+ * row of cards to scan across, and the open card is simply taller than the
+ * rest. */
+.suggestion__variants {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 6px 0 0;
+  list-style: none;
+  border-top: 1px solid var(--color-border);
+}
+
+.suggestion__variant {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 /* --- Loading, empty and unreadable --- */

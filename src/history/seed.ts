@@ -12,6 +12,11 @@
 // the opener Kim starts every conversation with. That is what the suggestion
 // strip is mining for, and without a repeat in here the strip has nothing to
 // show and cannot be looked at at all.
+//
+// The closing line is repeated too, but never the same way twice - one word
+// apart, twice each. Neither wording is said often enough to be offered on its
+// own; together they are, which is the card that opens into its wordings, and
+// the only way to look at that card without a shift's worth of real chats.
 
 import type { ChatHistoryStore } from "../content/capture/types";
 import type { ChatTemplateMirror } from "../content/autocomplete/types";
@@ -22,6 +27,14 @@ const minutesAgo = (minutes: number): number => now - minutes * 60 * 1000;
 
 /** The line the strip is meant to find: said once in each Swedish chat. */
 const OPENER = "Hej och tack för att du kontaktar SJ! Jag hjälper dig gärna med det.";
+
+/**
+ * The line Kim closes with, in the two wordings Kim closes with it in - one
+ * word apart, twice apiece. Two is under the bar and neither would be offered
+ * alone; four is over it, and one card stands for both.
+ */
+const CLOSER_MER = "Är det något mer jag kan hjälpa dig med?";
+const CLOSER_ANNAT = "Är det något annat jag kan hjälpa dig med?";
 
 export const seedHistory: ChatHistoryStore = {
   version: 1,
@@ -81,7 +94,7 @@ export const seedHistory: ChatHistoryStore = {
       contactNo: "synthetic:1r9wi7g",
       queue: "",
       firstSeenAt: minutesAgo(12),
-      lastSeenAt: minutesAgo(9),
+      lastSeenAt: minutesAgo(7),
       messages: [
         {
           id: "seed-7",
@@ -111,6 +124,20 @@ export const seedHistory: ChatHistoryStore = {
           text: "Vad tråkigt! Har du provat att logga ut och in igen i appen?",
           ts: minutesAgo(9),
         },
+        {
+          id: "seed-19",
+          direction: "customer",
+          senderName: "",
+          text: "Ja, nu syns den. Tack!",
+          ts: minutesAgo(8),
+        },
+        {
+          id: "seed-20",
+          direction: "agent",
+          senderName: "Kim",
+          text: CLOSER_MER,
+          ts: minutesAgo(7),
+        },
       ],
     },
     "600120044118": {
@@ -118,7 +145,7 @@ export const seedHistory: ChatHistoryStore = {
       queue: "SJ_CI_SE_App",
       lang: "se",
       firstSeenAt: minutesAgo(78),
-      lastSeenAt: minutesAgo(71),
+      lastSeenAt: minutesAgo(69),
       messages: [
         {
           id: "seed-11",
@@ -148,6 +175,20 @@ export const seedHistory: ChatHistoryStore = {
           text: "Det är XX9876.",
           ts: minutesAgo(71),
         },
+        {
+          id: "seed-21",
+          direction: "agent",
+          senderName: "Kim",
+          text: "Tack! Jag har registrerat förseningsersättningen åt dig.",
+          ts: minutesAgo(70),
+        },
+        {
+          id: "seed-22",
+          direction: "agent",
+          senderName: "Kim",
+          text: CLOSER_MER,
+          ts: minutesAgo(69),
+        },
       ],
     },
     "600120044927": {
@@ -155,7 +196,7 @@ export const seedHistory: ChatHistoryStore = {
       queue: "SJ_CI_SE_App",
       lang: "se",
       firstSeenAt: minutesAgo(25),
-      lastSeenAt: minutesAgo(19),
+      lastSeenAt: minutesAgo(17),
       messages: [
         {
           id: "seed-15",
@@ -184,6 +225,57 @@ export const seedHistory: ChatHistoryStore = {
           senderName: "Alex",
           text: "I morgon eftermiddag.",
           ts: minutesAgo(19),
+        },
+        {
+          id: "seed-23",
+          direction: "agent",
+          senderName: "Kim",
+          text: "Då bokar jag om biljetten till eftermiddagståget.",
+          ts: minutesAgo(18),
+        },
+        {
+          id: "seed-24",
+          direction: "agent",
+          senderName: "Kim",
+          text: CLOSER_ANNAT,
+          ts: minutesAgo(17),
+        },
+      ],
+    },
+    "600120045188": {
+      contactNo: "600120045188",
+      queue: "SJ_CI_SE_App",
+      lang: "se",
+      firstSeenAt: minutesAgo(9),
+      lastSeenAt: minutesAgo(5),
+      messages: [
+        {
+          id: "seed-25",
+          direction: "customer",
+          senderName: "Sam",
+          text: "Hej! Var hittar jag kvittot för min resa?",
+          ts: minutesAgo(9),
+        },
+        {
+          id: "seed-26",
+          direction: "agent",
+          senderName: "Kim",
+          text: "Kvittot ligger under Mina resor i appen, på den avslutade resan.",
+          ts: minutesAgo(8),
+        },
+        {
+          id: "seed-27",
+          direction: "customer",
+          senderName: "Sam",
+          text: "Där var det, tack!",
+          ts: minutesAgo(6),
+        },
+        {
+          id: "seed-28",
+          direction: "agent",
+          senderName: "Kim",
+          text: CLOSER_ANNAT,
+          ts: minutesAgo(5),
         },
       ],
     },
