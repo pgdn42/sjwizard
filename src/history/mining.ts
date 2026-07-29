@@ -9,6 +9,17 @@
 // so every comparison in this module goes through `normalizeKey`, and so does
 // every template it is compared against.
 //
+// Normalizing only gets as far as the same sentence typed the same way. What
+// an agent actually does is type it from memory, so the third time round a
+// comma has become a full stop and `strax` has become `snart` - three lines
+// said twice each where the strip should be showing one line said six times.
+// So above the exact key sits a looser comparison: two lines are the same line
+// when they are built from mostly the same words. It only ever runs on lines
+// long enough for that to mean something, and it clusters greedily against one
+// founding line per cluster rather than against every member, because a chain
+// of small drifts must not be allowed to walk a cluster somewhere its founder
+// would never have gone.
+//
 // Everything here is pure. The page hands it a storage snapshot and gets a
 // list back; nothing is cached, because the strip has to fall silent the
 // moment a suggestion becomes a template, and the cheapest way to guarantee
@@ -36,15 +47,38 @@ export const IGNORED_SERVICE_SENDERS: readonly string[] = [
   "Satisfaction Survey Service",
 ];
 
-/** A line that repeats, and the most recent time it was said. */
-export interface Suggestion {
-  /** The normalized form the count was grouped under. Unique in the list. */
+/** One wording of a line, counted on its own. */
+export interface Variant {
+  /** The normalized form this wording's count was grouped under. */
   key: string;
   count: number;
   /** The most recent occurrence, exactly as it was sent. */
   text: string;
   /** The language of the conversation that occurrence came from, if known. */
   lang?: ChatLang;
+  /** The timestamp `text` and `lang` were taken from: the latest so far. */
+  ts: number;
+}
+
+/**
+ * A line that repeats, in every wording it repeats in. What the strip shows is
+ * the wording said most - `key`, `text` and `lang` are all that one's - over a
+ * count that is all of them together.
+ */
+export interface Suggestion {
+  /** The representative's key. Unique in the list. */
+  key: string;
+  /** Summed across the variants. */
+  count: number;
+  /** The representative's most recent occurrence, exactly as it was sent. */
+  text: string;
+  /** The language of the conversation that occurrence came from, if known. */
+  lang?: ChatLang;
+  /**
+   * Most repeated first, most recent of a tie - so `variants[0]` is the
+   * representative the three fields above were taken from. Never empty.
+   */
+  variants: Variant[];
 }
 
 /** Repeats below this are coincidence; above it, habit. */
@@ -52,6 +86,22 @@ const THRESHOLD = 2;
 
 /** How many suggestions the strip can hold before it stops being scannable. */
 const MAX_SUGGESTIONS = 10;
+
+/**
+ * The share of words two lines have to have in common before they count as the
+ * same line said twice. High, because the cost of the two directions is not
+ * the same: two near-identical suggestions side by side is untidy, but one
+ * suggestion standing for two sentences that mean different things is wrong.
+ */
+const FUZZY_THRESHOLD = 0.8;
+
+/**
+ * The shortest line the loose comparison will touch. Below four words a single
+ * word is most of the sentence, and `Hej då!` and `Hej igen!` are one word
+ * apart in the arithmetic and opposite ends of a conversation in fact. Short
+ * lines still group, but only with lines they match exactly.
+ */
+const MIN_FUZZY_WORDS = 4;
 
 /**
  * The one comparison key, used for message text and template content alike -
@@ -86,49 +136,28 @@ export function isPromotable(message: ChatHistoryMessage): boolean {
  * saved as a template in either language is left out, so the strip empties
  * itself as its suggestions get taken; ties go to whatever was said most
  * recently, which is the one still fresh in mind.
+ *
+ * Counting happens twice: once on the exact key, then again across the
+ * wordings that turn out to be the same line loosely worded. A template
+ * silences the whole cluster it matches, however far down it - the agent has
+ * that sentence saved, and being offered the version of it they typed on a bad
+ * day is exactly the noise the strip is supposed to not be.
  */
 export function mineSuggestions(
   history: ChatHistoryStore,
   mirror: ChatTemplateMirror
 ): Suggestion[] {
-  const saved = savedKeys(mirror);
-  const groups = new Map<string, Group>();
+  const saved = savedLines(mirror);
 
-  for (const conversation of Object.values(history.conversations)) {
-    for (const message of conversation.messages) {
-      if (!isPromotable(message)) continue;
-
-      const key = normalizeKey(message.text);
-      if (saved.has(key)) continue;
-
-      const group = groups.get(key);
-      if (!group) {
-        groups.set(key, {
-          key,
-          count: 1,
-          text: message.text,
-          ts: message.ts,
-          lang: conversation.lang,
-        });
-        continue;
-      }
-
-      group.count += 1;
-      // Strictly later, so two occurrences sharing a timestamp - CXone stamps
-      // to the minute - leave the one already found showing.
-      if (message.ts > group.ts) {
-        group.text = message.text;
-        group.ts = message.ts;
-        group.lang = conversation.lang;
-      }
-    }
-  }
-
-  return [...groups.values()]
-    .filter((group) => group.count > THRESHOLD)
+  return clusterVariants(countExactRepeats(history))
+    .filter((cluster) => !isSilenced(cluster, saved))
+    .filter((cluster) => cluster.count > THRESHOLD)
     .sort((a, b) => b.count - a.count || b.ts - a.ts)
     .slice(0, MAX_SUGGESTIONS)
-    .map(({ key, count, text, lang }) => ({ key, count, text, lang }));
+    .map(({ variants, count }) => {
+      const { key, text, lang } = variants[0];
+      return { key, count, text, lang, variants };
+    });
 }
 
 /**
@@ -162,28 +191,154 @@ export function promotionPrefill(
   };
 }
 
-/** One line being counted, plus where its display form comes from. */
-interface Group {
-  key: string;
+/** The wordings of one line, and the one they are all measured against. */
+interface Cluster {
+  /**
+   * Most repeated first, most recent of a tie. `variants[0]` founded the
+   * cluster and is the only member anything is ever compared to.
+   */
+  variants: Variant[];
+  /** The founder's words, held so they are counted once and not per comparison. */
+  words: Set<string>;
+  /** Summed over the variants. */
   count: number;
-  text: string;
-  /** The timestamp `text` and `lang` were taken from: the latest so far. */
+  /** The last time anything in the cluster was said. */
   ts: number;
-  lang?: ChatLang;
+}
+
+/** A saved template content, ready to be compared both ways. */
+interface SavedLine {
+  key: string;
+  words: Set<string>;
 }
 
 /**
- * Every template content already saved, keyed the same way the messages are.
- * Both languages go in one set: a line is a template if it is a template in
- * either. The contents are read defensively because the mirror comes out of
- * storage, where a half-written entry can be anything at all.
+ * Every promotable line in the history, counted under its exact key, ordered
+ * the way the clustering below needs to read them: most repeated first, most
+ * recent of a tie, so that whichever wording an agent settled on is the one
+ * every other wording gets measured against.
  */
-function savedKeys(mirror: ChatTemplateMirror): Set<string> {
-  const keys = new Set<string>();
-  for (const template of mirror.templates) {
-    for (const content of [template?.contentSE, template?.contentEN]) {
-      if (typeof content === "string") keys.add(normalizeKey(content));
+function countExactRepeats(history: ChatHistoryStore): Variant[] {
+  const groups = new Map<string, Variant>();
+
+  for (const conversation of Object.values(history.conversations)) {
+    for (const message of conversation.messages) {
+      if (!isPromotable(message)) continue;
+
+      const key = normalizeKey(message.text);
+      const group = groups.get(key);
+      if (!group) {
+        groups.set(key, {
+          key,
+          count: 1,
+          text: message.text,
+          ts: message.ts,
+          lang: conversation.lang,
+        });
+        continue;
+      }
+
+      group.count += 1;
+      // Strictly later, so two occurrences sharing a timestamp - CXone stamps
+      // to the minute - leave the one already found showing.
+      if (message.ts > group.ts) {
+        group.text = message.text;
+        group.ts = message.ts;
+        group.lang = conversation.lang;
+      }
     }
   }
-  return keys;
+
+  return [...groups.values()].sort((a, b) => b.count - a.count || b.ts - a.ts);
+}
+
+/**
+ * The wordings gathered into lines. Each variant joins the first cluster whose
+ * founder it matches, and founds one of its own if none does - so a cluster is
+ * always a set of wordings of the founder, never a set of wordings of each
+ * other. Taking them in the given order is what puts the most repeated wording
+ * at the head of its cluster, where the strip will read it from.
+ */
+function clusterVariants(variants: Variant[]): Cluster[] {
+  const clusters: Cluster[] = [];
+
+  for (const variant of variants) {
+    const words = wordsOf(variant.key);
+    const home = clusters.find((cluster) => alike(cluster.words, words));
+    if (!home) {
+      clusters.push({
+        variants: [variant],
+        words,
+        count: variant.count,
+        ts: variant.ts,
+      });
+      continue;
+    }
+
+    home.variants.push(variant);
+    home.count += variant.count;
+    home.ts = Math.max(home.ts, variant.ts);
+  }
+
+  return clusters;
+}
+
+/** Whether any wording in the cluster is a line that is already a template. */
+function isSilenced(cluster: Cluster, saved: SavedLine[]): boolean {
+  return cluster.variants.some((variant) => {
+    const words = wordsOf(variant.key);
+    return saved.some(
+      (line) => line.key === variant.key || alike(line.words, words)
+    );
+  });
+}
+
+/**
+ * The words of a normalized key, once each. Everything that is not a letter or
+ * a digit goes, so that a sentence and the same sentence with a comma in it
+ * are the same words - and the classes are the Unicode ones, because å, ä and
+ * ö are letters, and a comparison that dropped them would read `lösa` and
+ * `läsa` as the same word.
+ *
+ * Once each, because the arithmetic below is over sets: a line that says `vi`
+ * twice is not more itself for it.
+ */
+function wordsOf(key: string): Set<string> {
+  return new Set(
+    key
+      .replace(/[^\p{L}\p{N}\s]/gu, "")
+      .split(/\s+/)
+      .filter((word) => word !== "")
+  );
+}
+
+/**
+ * Whether two lines are the same line loosely worded: the share of words they
+ * have in common, counted as Dice's coefficient, at or over the threshold -
+ * and only when both are long enough to be worth measuring.
+ */
+function alike(a: Set<string>, b: Set<string>): boolean {
+  if (a.size < MIN_FUZZY_WORDS || b.size < MIN_FUZZY_WORDS) return false;
+
+  let shared = 0;
+  for (const word of a) if (b.has(word)) shared += 1;
+  return (2 * shared) / (a.size + b.size) >= FUZZY_THRESHOLD;
+}
+
+/**
+ * Every template content already saved, keyed and worded the same way the
+ * messages are. Both languages go in one list: a line is a template if it is a
+ * template in either. The contents are read defensively because the mirror
+ * comes out of storage, where a half-written entry can be anything at all.
+ */
+function savedLines(mirror: ChatTemplateMirror): SavedLine[] {
+  const lines: SavedLine[] = [];
+  for (const template of mirror.templates) {
+    for (const content of [template?.contentSE, template?.contentEN]) {
+      if (typeof content !== "string") continue;
+      const key = normalizeKey(content);
+      lines.push({ key, words: wordsOf(key) });
+    }
+  }
+  return lines;
 }

@@ -151,6 +151,15 @@ describe("mineSuggestions", () => {
         count: 3,
         text: "Tack för att du väntade!",
         lang: undefined,
+        variants: [
+          {
+            key: "tack för att du väntade!",
+            count: 3,
+            text: "Tack för att du väntade!",
+            lang: undefined,
+            ts: at(3),
+          },
+        ],
       },
     ]);
   });
@@ -273,6 +282,217 @@ describe("mineSuggestions", () => {
     expect(mined).toHaveLength(10);
     expect(mined[0].text).toBe("Line number 10");
     expect(mined.map((s) => s.text)).not.toContain("Line number 0");
+  });
+});
+
+describe("mineSuggestions, on lines that are nearly the same", () => {
+  it("reads a punctuation difference as the same line said twice", () => {
+    const history = historyOf(
+      conversation("a", repeated("Hej! Jag kollar på ditt ärende.", 3, 0)),
+      conversation("b", repeated("Hej, jag kollar på ditt ärende", 2, 10))
+    );
+
+    const mined = mineSuggestions(history, noTemplates);
+    expect(mined).toHaveLength(1);
+    expect(mined[0].count).toBe(5);
+    expect(mined[0].text).toBe("Hej! Jag kollar på ditt ärende.");
+    expect(mined[0].variants.map((variant) => variant.text)).toEqual([
+      "Hej! Jag kollar på ditt ärende.",
+      "Hej, jag kollar på ditt ärende",
+    ]);
+  });
+
+  it("reads a long line with one word swapped as the same line", () => {
+    // Eight words of nine in common: 2·8/(9+9) ≈ 0.89, over the line.
+    const strax = "Jag kollar upp det åt dig och återkommer strax.";
+    const snart = "Jag kollar upp det åt dig och återkommer snart.";
+    const history = historyOf(
+      conversation("a", repeated(strax, 3, 0)),
+      conversation("b", repeated(snart, 2, 10))
+    );
+
+    const mined = mineSuggestions(history, noTemplates);
+    expect(mined).toHaveLength(1);
+    expect(mined[0].count).toBe(5);
+  });
+
+  it("keeps two lines apart when they share too little", () => {
+    // Three words of five in common: 2·3/(5+5) = 0.6, under the line.
+    const history = historyOf(
+      conversation("a", repeated("Tack för ditt tålamod idag.", 3, 0)),
+      conversation("b", repeated("Tack för ditt besked imorgon.", 3, 10))
+    );
+
+    expect(mineSuggestions(history, noTemplates).map((s) => s.text)).toEqual([
+      "Tack för ditt besked imorgon.",
+      "Tack för ditt tålamod idag.",
+    ]);
+  });
+
+  it("never measures a line of three words against anything", () => {
+    // Three words in common out of four and three: 2·3/(4+3) ≈ 0.86, which
+    // would be over the line - except the shorter line is too short to be
+    // compared at all, where one word is most of the sentence.
+    const history = historyOf(
+      conversation("a", repeated("Tack för ditt tålamod.", 3, 0)),
+      conversation("b", repeated("Tack för tålamod.", 3, 10))
+    );
+
+    expect(mineSuggestions(history, noTemplates).map((s) => s.text)).toEqual([
+      "Tack för tålamod.",
+      "Tack för ditt tålamod.",
+    ]);
+  });
+
+  it("counts å, ä and ö as the letters they are", () => {
+    // Three words of four in common: 2·3/(4+4) = 0.75, under the line - but
+    // only because the vowels are still there. Take the ring and the dots off
+    // and these are the same four words, and one of the two sentences would
+    // stop being offered.
+    const history = historyOf(
+      conversation("a", repeated("Jag ska lösa det.", 3, 0)),
+      conversation("b", repeated("Jag ska läsa det.", 3, 10))
+    );
+
+    expect(mineSuggestions(history, noTemplates).map((s) => s.text)).toEqual([
+      "Jag ska läsa det.",
+      "Jag ska lösa det.",
+    ]);
+  });
+
+  it("measures a line against the line a cluster was founded on, and no other", () => {
+    // Word for word, A and B share four of five, and so do B and C - but A and
+    // C share only three. A is said most, so it founds the cluster. C is
+    // measured against A alone, comes up short, and founds its own, even
+    // though it would have matched B had it been asked.
+    const history = historyOf(
+      conversation("a", repeated("one two three four five", 4, 0), "se"),
+      conversation("b", repeated("two three four five six", 3, 10), "en"),
+      conversation("c", repeated("three four five six seven", 3, 20), "en")
+    );
+
+    const mined = mineSuggestions(history, noTemplates);
+    expect(mined).toHaveLength(2);
+
+    expect(mined[0].key).toBe("one two three four five");
+    expect(mined[0].count).toBe(7);
+    expect(mined[0].lang).toBe("se");
+    expect(mined[0].variants.map((variant) => variant.key)).toEqual([
+      "one two three four five",
+      "two three four five six",
+    ]);
+    expect(mined[0].variants[1].lang).toBe("en");
+
+    expect(mined[1].key).toBe("three four five six seven");
+    expect(mined[1].count).toBe(3);
+    expect(mined[1].variants).toHaveLength(1);
+  });
+
+  it("leads with the most repeated variant, and the most recent of a tie", () => {
+    const history = historyOf(
+      conversation("a", repeated("Vi hörs igen om en liten stund.", 3, 0)),
+      conversation("b", repeated("Vi hörs igen om en stund.", 3, 10)),
+      conversation("c", repeated("Vi hörs igen om en kort stund.", 2, 20))
+    );
+
+    const [suggestion] = mineSuggestions(history, noTemplates);
+    expect(suggestion.count).toBe(8);
+    // Tied on three with the first, and said more recently, so it leads - and
+    // the newest of the three is still last, because it was said least.
+    expect(suggestion.text).toBe("Vi hörs igen om en stund.");
+    expect(suggestion.variants.map((variant) => variant.text)).toEqual([
+      "Vi hörs igen om en stund.",
+      "Vi hörs igen om en liten stund.",
+      "Vi hörs igen om en kort stund.",
+    ]);
+    expect(suggestion.variants.map((variant) => variant.count)).toEqual([
+      3, 3, 2,
+    ]);
+  });
+
+  it("surfaces a cluster no one variant of which was said three times", () => {
+    const biljetten = conversation(
+      "a",
+      repeated("Vill du att jag bokar om biljetten åt dig?", 2, 0)
+    );
+    const resan = conversation(
+      "b",
+      repeated("Vill du att jag bokar om resan åt dig?", 2, 10)
+    );
+
+    // Neither wording on its own is more than a coincidence.
+    expect(mineSuggestions(historyOf(biljetten), noTemplates)).toEqual([]);
+    expect(mineSuggestions(historyOf(resan), noTemplates)).toEqual([]);
+
+    const mined = mineSuggestions(historyOf(biljetten, resan), noTemplates);
+    expect(mined).toHaveLength(1);
+    expect(mined[0].count).toBe(4);
+    expect(mined[0].variants).toHaveLength(2);
+  });
+
+  it("sorts by the summed count, then by the most recent variant of a tie", () => {
+    // Both clusters come to four. The first is led by an older line than the
+    // second, and still goes first: what dates a cluster is the last time
+    // anything in it was said.
+    const history = historyOf(
+      conversation("a", repeated("one two three four five", 3, 5)),
+      conversation("b", repeated("two three four five six", 1, 50)),
+      conversation("c", repeated("alfa beta gamma delta epsilon", 3, 40)),
+      conversation("d", repeated("beta gamma delta epsilon zeta", 1, 43))
+    );
+
+    expect(mineSuggestions(history, noTemplates).map((s) => s.key)).toEqual([
+      "one two three four five",
+      "alfa beta gamma delta epsilon",
+    ]);
+  });
+
+  it("falls silent when a template matches a variant it was not founded on", () => {
+    const founder = "one two three four five six seven eight nine ten";
+    const joiner = "one two three four five six seven eight nine eleven";
+    const history = historyOf(
+      conversation("a", repeated(founder, 4, 0)),
+      conversation("b", repeated(joiner, 3, 10))
+    );
+    // Eight words of ten in common with the joiner, seven with the founder:
+    // over the line for one, under it for the other.
+    const mirror = mirrorOf({
+      contentSE: "one two three four five six seven thirteen twelve eleven",
+    });
+
+    expect(mineSuggestions(history, mirror)).toEqual([]);
+
+    // And the founder on its own that template does not reach.
+    const founderOnly = historyOf(conversation("a", repeated(founder, 4, 0)));
+    expect(mineSuggestions(founderOnly, mirror)).toHaveLength(1);
+  });
+
+  it("falls silent on a short line, which only an exact template can reach", () => {
+    // Three words, so the loose comparison will not look at it at all - and a
+    // line too short to be measured is a line nothing but its own text can
+    // silence. This is the one path where saving a suggestion clears it from
+    // the strip on the exact key and on nothing else.
+    const history = historyOf(conversation("a", repeated("Tack för idag!", 3, 0)));
+
+    const [suggestion] = mineSuggestions(history, noTemplates);
+    expect(suggestion.text).toBe("Tack för idag!");
+    expect(suggestion.count).toBe(3);
+    expect(suggestion.variants).toHaveLength(1);
+
+    const saved = mirrorOf({ contentSE: "  Tack för idag!  " });
+    expect(mineSuggestions(history, saved)).toEqual([]);
+  });
+
+  it("leaves a cluster alone when the saved templates match none of it", () => {
+    const history = historyOf(
+      conversation("a", repeated("one two three four five", 4, 0)),
+      conversation("b", repeated("two three four five six", 3, 10))
+    );
+    const mirror = mirrorOf({ contentSE: "Något helt annat om en annan sak." });
+
+    const mined = mineSuggestions(history, mirror);
+    expect(mined).toHaveLength(1);
+    expect(mined[0].count).toBe(7);
   });
 });
 
