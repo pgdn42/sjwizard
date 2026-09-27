@@ -1,4 +1,5 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
+import type { MouseEvent } from "react";
 import { createPortal } from "react-dom";
 import type { ChatTemplateData } from "../types";
 import {
@@ -18,11 +19,89 @@ import { upsertTemplateInMirror } from "../sync/autocompleteBridge";
 const joinTriggers = (list: unknown): string =>
   Array.isArray(list) ? list.join(", ") : "";
 
+/** A form field as trimmed text, whatever an older doc left in it. */
+const filled = (value: unknown): string =>
+  typeof value === "string" ? value.trim() : "";
+
+/**
+ * Why the form cannot be saved as it stands, or null when it can. A template is
+ * one language or both, never neither - and never half of one: a label with no
+ * content offers an empty button, and content with no label cannot be found.
+ * Triggers are checked apart from that, because a language can be left wholly
+ * empty and still carry a trigger, and the matcher only indexes a language's
+ * triggers against that language's content - so those codes would be saved and
+ * then silently never fire.
+ */
+function saveProblem(
+  form: ChatTemplateData,
+  triggersSE: string[],
+  triggersEN: string[]
+): string | null {
+  const se = { label: filled(form.labelSE), content: filled(form.contentSE) };
+  const en = { label: filled(form.labelEN), content: filled(form.contentEN) };
+
+  if (triggersSE.length > 0 && !se.content) {
+    return "Swedish triggers need Swedish content.";
+  }
+  if (triggersEN.length > 0 && !en.content) {
+    return "English triggers need English content.";
+  }
+  if (!se.label !== !se.content) {
+    return "Fill in both the Swedish label and content, or leave both empty.";
+  }
+  if (!en.label !== !en.content) {
+    return "Fill in both the English label and content, or leave both empty.";
+  }
+  if (!se.label && !en.label) {
+    return "Fill in the label and content for at least one language.";
+  }
+  return null;
+}
+
+/**
+ * Everything the agent can change, as one comparable string. Only the fields
+ * with an input behind them go in - the id, owner and creation time come along
+ * with an edit but are never typed, so they can never make the form dirty.
+ */
+const fingerprint = (
+  form: ChatTemplateData,
+  triggersSEText: string,
+  triggersENText: string
+): string =>
+  JSON.stringify([
+    form.labelSE,
+    form.contentSE,
+    form.labelEN,
+    form.contentEN,
+    form.visibility,
+    form.completeWhole ?? false,
+    triggersSEText,
+    triggersENText,
+  ]);
+
+const blankTemplate = (userId: string): ChatTemplateData => ({
+  labelSE: "",
+  contentSE: "",
+  labelEN: "",
+  contentEN: "",
+  visibility: "private",
+  ownerId: userId,
+  completeWhole: false,
+  triggersSE: [],
+  triggersEN: [],
+});
+
 interface ChatTemplateModalProps {
   isOpen: boolean;
   onClose: () => void;
   templateToEdit: ChatTemplateData | null;
   userId: string;
+  /**
+   * Called with the doc id once a create or an update has landed in Firestore,
+   * just before the modal closes itself. Not called for a failed save, for a
+   * delete, or for a close without saving.
+   */
+  onSaved?: (id: string) => void;
 }
 
 export function ChatTemplateModal({
@@ -30,18 +109,11 @@ export function ChatTemplateModal({
   onClose,
   templateToEdit,
   userId,
+  onSaved,
 }: ChatTemplateModalProps) {
-  const [formData, setFormData] = useState<ChatTemplateData>({
-    labelSE: "",
-    contentSE: "",
-    labelEN: "",
-    contentEN: "",
-    visibility: "private",
-    ownerId: userId,
-    completeWhole: false,
-    triggersSE: [],
-    triggersEN: [],
-  });
+  const [formData, setFormData] = useState<ChatTemplateData>(() =>
+    blankTemplate(userId)
+  );
 
   // The two trigger fields stay raw text while the modal is open, so typing a
   // comma does not reshape the list under the caret. They are parsed into the
@@ -49,53 +121,91 @@ export function ChatTemplateModal({
   const [triggersSEText, setTriggersSEText] = useState("");
   const [triggersENText, setTriggersENText] = useState("");
 
+  // What the form held when it opened, to tell an untouched form - which may
+  // close without a word - from one with the agent's typing in it.
+  const openedWith = useRef("");
+
+  // A save or delete in flight. The state greys the buttons out; the ref is
+  // what actually stops a second click, because two clicks inside one tick
+  // both see the state from before either of them set it - and each would
+  // otherwise send its own addDocument, which is two templates.
+  const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+
+  // Whether the press that ends in a click on the overlay also started there.
+  // Selecting text in a textarea and letting go past the edge of the box fires
+  // the click on the overlay - the nearest ancestor of both ends - and that is
+  // the agent selecting text, not the agent asking to leave.
+  const pressedOnOverlay = useRef(false);
+
   useEffect(() => {
-    if (templateToEdit) {
-      setFormData({
-        ...templateToEdit,
-        // Templates saved before the autocomplete metadata existed lack these
-        // fields, and a controlled input must never be handed undefined.
-        completeWhole: templateToEdit.completeWhole ?? false,
-        triggersSE: templateToEdit.triggersSE ?? [],
-        triggersEN: templateToEdit.triggersEN ?? [],
-      });
-      setTriggersSEText(joinTriggers(templateToEdit.triggersSE));
-      setTriggersENText(joinTriggers(templateToEdit.triggersEN));
-    } else {
-      setFormData({
-        labelSE: "",
-        contentSE: "",
-        labelEN: "",
-        contentEN: "",
-        visibility: "private",
-        ownerId: userId,
-        completeWhole: false,
-        triggersSE: [],
-        triggersEN: [],
-      });
-      setTriggersSEText("");
-      setTriggersENText("");
-    }
+    const seeded: ChatTemplateData = templateToEdit
+      ? {
+          ...templateToEdit,
+          // Templates saved before the autocomplete metadata existed lack these
+          // fields, and a controlled input must never be handed undefined.
+          completeWhole: templateToEdit.completeWhole ?? false,
+          triggersSE: templateToEdit.triggersSE ?? [],
+          triggersEN: templateToEdit.triggersEN ?? [],
+        }
+      : blankTemplate(userId);
+    const seText = templateToEdit ? joinTriggers(templateToEdit.triggersSE) : "";
+    const enText = templateToEdit ? joinTriggers(templateToEdit.triggersEN) : "";
+
+    setFormData(seeded);
+    setTriggersSEText(seText);
+    setTriggersENText(enText);
+    openedWith.current = fingerprint(seeded, seText, enText);
+    busyRef.current = false;
+    setBusy(false);
+    pressedOnOverlay.current = false;
   }, [templateToEdit, userId, isOpen]);
 
   const handleChange = (field: keyof ChatTemplateData, value: string) => {
     setFormData((prev) => ({ ...prev, [field]: value }));
   };
 
+  const isDirty = () =>
+    fingerprint(formData, triggersSEText, triggersENText) !== openedWith.current;
+
+  // Every way out that is not a save comes through here. A form the agent has
+  // typed into is not thrown away on a stray click without asking first.
+  const requestClose = () => {
+    if (isDirty() && !window.confirm("Discard unsaved changes?")) return;
+    onClose();
+  };
+
+  const handleOverlayMouseDown = (e: MouseEvent<HTMLDivElement>) => {
+    pressedOnOverlay.current = e.target === e.currentTarget;
+  };
+
+  const handleOverlayClick = (e: MouseEvent<HTMLDivElement>) => {
+    const onBackdrop = e.target === e.currentTarget && pressedOnOverlay.current;
+    pressedOnOverlay.current = false;
+    if (onBackdrop) requestClose();
+  };
+
   const handleSave = async () => {
-    if (!formData.labelSE || !formData.contentSE) {
-      alert("Swedish label and content are required.");
+    if (busyRef.current) return;
+
+    const triggersSE = parseTriggers(triggersSEText);
+    const triggersEN = parseTriggers(triggersENText);
+    const problem = saveProblem(formData, triggersSE, triggersEN);
+    if (problem) {
+      alert(problem);
       return;
     }
+
+    busyRef.current = true;
+    setBusy(true);
 
     // The trigger fields are free text until this point: they are cleaned once,
     // on the way to the doc, so every reader downstream - mirror, matcher, this
     // modal reopened - gets a list that is already normalized.
-    const payload: ChatTemplateData = {
-      ...formData,
-      triggersSE: parseTriggers(triggersSEText),
-      triggersEN: parseTriggers(triggersENText),
-    };
+    const payload: ChatTemplateData = { ...formData, triggersSE, triggersEN };
+    // An edit arrives with the doc id on it. The id is where the doc lives, not
+    // something the doc says about itself, so it is never written as a field.
+    delete payload.id;
 
     try {
       let id: string;
@@ -118,17 +228,36 @@ export function ChatTemplateModal({
       // start telling the agent it did not save.
       await upsertTemplateInMirror({ ...payload, id }).catch(() => {});
 
+      // The save has landed by now, so a caller's hook failing must not reach
+      // the catch below: "Failed to save" over a doc that exists invites the
+      // agent to save it a second time.
+      try {
+        onSaved?.(id);
+      } catch (error) {
+        console.error("onSaved failed after a landed save:", error);
+      }
       onClose();
     } catch (error) {
       console.error("Error saving template:", error);
       alert("Failed to save template.");
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
     }
   };
 
   const handleDelete = async () => {
+    if (busyRef.current) return;
     if (templateToEdit?.id && window.confirm("Delete this template?")) {
-        await deleteDocument("chatTemplates", templateToEdit.id);
-        onClose();
+        busyRef.current = true;
+        setBusy(true);
+        try {
+          await deleteDocument("chatTemplates", templateToEdit.id);
+          onClose();
+        } finally {
+          busyRef.current = false;
+          setBusy(false);
+        }
     }
   }
 
@@ -137,7 +266,11 @@ export function ChatTemplateModal({
   const isOwner = templateToEdit ? templateToEdit.ownerId === userId : true;
 
   return createPortal(
-    <div className="modal-overlay" onClick={onClose}>
+    <div
+      className="modal-overlay"
+      onMouseDown={handleOverlayMouseDown}
+      onClick={handleOverlayClick}
+    >
       <div className="modal-content" onClick={(e) => e.stopPropagation()} style={{maxWidth: '500px'}}>
         {/*
           Read off the id rather than off the prefill: the history page opens
@@ -148,9 +281,9 @@ export function ChatTemplateModal({
         <h2>{templateToEdit?.id ? "Edit Chat Template" : "New Chat Template"}</h2>
 
         <div className="modal-form" style={{ gap: '15px' }}>
-          
+
           <div style={{display:'flex', justifyContent:'flex-end'}}>
-             <select 
+             <select
                 value={formData.visibility}
                 onChange={(e) => handleChange("visibility", e.target.value as "public"|"private")}
                 disabled={!isOwner}
@@ -228,10 +361,14 @@ export function ChatTemplateModal({
 
         <div className="modal-actions">
           <div className="modal-actions-left">
-            {isOwner && <button onClick={handleSave}>Save</button>}
-            {isOwner && templateToEdit?.id && <button onClick={handleDelete} className="button-logout">Delete</button>}
+            {isOwner && (
+              <button onClick={handleSave} disabled={busy}>
+                {busy ? "Saving…" : "Save"}
+              </button>
+            )}
+            {isOwner && templateToEdit?.id && <button onClick={handleDelete} disabled={busy} className="button-logout">Delete</button>}
           </div>
-          <button onClick={onClose}>Cancel</button>
+          <button onClick={requestClose}>Cancel</button>
         </div>
       </div>
     </div>,

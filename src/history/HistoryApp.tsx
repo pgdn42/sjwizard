@@ -14,8 +14,11 @@
 // Promotion runs through the panel's own template modal, rendered here as it
 // is - same validation, same save, same write to the autocomplete mirror. That
 // mirror is also what mining reads to decide a line is already a template, so
-// a saved suggestion clears itself off the strip through storage rather than
-// through anything this page remembers.
+// a suggestion saved as it was offered clears itself off the strip through
+// storage. A suggestion the agent generalized first - the name taken out, the
+// time taken out - no longer reads as the template it became, so the page also
+// remembers which suggestions it promoted: every wording of the card, as
+// hashes, in this browser only.
 
 import { useEffect, useMemo, useState } from "react";
 import { onAuthStateChanged } from "firebase/auth";
@@ -26,10 +29,23 @@ import type { ChatLang } from "../content/capture/types";
 import { ConversationList } from "./ConversationList";
 import { SuggestionStrip } from "./SuggestionStrip";
 import { Transcript } from "./Transcript";
-import { mineSuggestions, promotionPrefill } from "./mining";
-import { loadHistorySnapshot, subscribe } from "./storage";
+import { fnv1a } from "./hash";
+import { mineSuggestions, normalizeKey, promotionPrefill } from "./mining";
+import { loadHistorySnapshot, rememberPromoted, subscribe } from "./storage";
 import type { HistorySnapshot } from "./storage";
 import { sortConversations } from "./view";
+
+/** A line on its way into the template modal. */
+interface Promotion {
+  /** The modal's prefill. */
+  template: ChatTemplateData;
+  /**
+   * Every wording of the suggestion the line belongs to, to silence once the
+   * save lands - or just the line's own, for a line that is not on the strip,
+   * so its cluster cannot climb onto the strip later as if it were new.
+   */
+  keys: string[];
+}
 
 /** Signing in happens in the panel; there is nowhere to do it from here. */
 const SIGNED_OUT_HINT = "Open the SJ Wizard panel to sign in";
@@ -50,8 +66,14 @@ function HistoryApp() {
   // Three states, not two: a uid, `null` for resolved-signed-out, and
   // `undefined` for the moment before the first auth callback lands.
   const [userId, setUserId] = useState<string | null | undefined>(undefined);
-  // The line being promoted, as the modal's prefill. Null is closed.
-  const [promotion, setPromotion] = useState<ChatTemplateData | null>(null);
+  // The line being promoted. Null is closed.
+  const [promotion, setPromotion] = useState<Promotion | null>(null);
+  // Hashes of the suggestion keys promoted from this tab. Storage has them too,
+  // but a write takes a moment to come back round - and outside the extension
+  // it never does - and the card has to go the moment the save lands.
+  const [promotedHere, setPromotedHere] = useState<ReadonlySet<string>>(
+    () => new Set()
+  );
 
   useEffect(() => {
     let live = true;
@@ -99,11 +121,16 @@ function HistoryApp() {
 
   // Re-mined from every snapshot, saved templates included: a promotion lands
   // in the mirror, the mirror change re-reads storage, and the line that was
-  // just saved is not offered again.
-  const suggestions = useMemo(
-    () => (snapshot ? mineSuggestions(snapshot.history, snapshot.mirror) : []),
-    [snapshot]
-  );
+  // just saved is not offered again - nor is any wording of a card that was
+  // promoted, however much the template was edited on the way.
+  const suggestions = useMemo(() => {
+    if (!snapshot) return [];
+    const promoted = (key: string) => {
+      const hash = fnv1a(key);
+      return promotedHere.has(hash) || snapshot.promoted.has(hash);
+    };
+    return mineSuggestions(snapshot.history, snapshot.mirror, promoted);
+  }, [snapshot, promotedHere]);
 
   // Undefined is what leaves the save buttons alone; both other states disable
   // them, and only one of them blames the agent for it.
@@ -114,9 +141,26 @@ function HistoryApp() {
         ? CHECKING_HINT
         : undefined;
 
+  // Whether the line came off the strip or out of a bubble, if it is a wording
+  // of a card on the strip then saving it is taking that card - so the keys are
+  // looked up here, once, rather than handed along by whichever button it was.
   const promote = (text: string, lang?: ChatLang) => {
     if (!userId) return;
-    setPromotion(promotionPrefill(text, lang, userId));
+    const key = normalizeKey(text);
+    const suggestion = suggestions.find((candidate) =>
+      candidate.variants.some((variant) => variant.key === key)
+    );
+    setPromotion({
+      template: promotionPrefill(text, lang, userId),
+      keys: suggestion ? suggestion.variants.map((variant) => variant.key) : [key],
+    });
+  };
+
+  const silence = (keys: string[]) => {
+    if (keys.length === 0) return;
+    const hashes = keys.map(fnv1a);
+    setPromotedHere((previous) => new Set([...previous, ...hashes]));
+    void rememberPromoted(hashes);
   };
 
   // The selection follows the list rather than the click: a conversation can
@@ -180,7 +224,8 @@ function HistoryApp() {
         <ChatTemplateModal
           isOpen
           onClose={() => setPromotion(null)}
-          templateToEdit={promotion}
+          onSaved={() => silence(promotion.keys)}
+          templateToEdit={promotion.template}
           userId={userId}
         />
       )}

@@ -527,3 +527,150 @@ describe("promotionPrefill", () => {
     expect("id" in promotionPrefill("Hej!", "se", "user-1")).toBe(false);
   });
 });
+
+describe("promotionPrefill, reading the language off the line", () => {
+  // The queue says where a chat was routed, not what was written in it.
+  const ENGLISH = "Thank you for contacting SJ, have a nice day!";
+  const SWEDISH = "Tack för att du kontaktade SJ, ha en fin dag!";
+
+  it("puts an English reply from a Swedish queue in the English content", () => {
+    const prefill = promotionPrefill(ENGLISH, "se", "user-1");
+    expect(prefill.contentEN).toBe(ENGLISH);
+    expect(prefill.contentSE).toBe("");
+  });
+
+  it("puts an English reply from a queue that never said in the English content", () => {
+    const prefill = promotionPrefill(ENGLISH, undefined, "user-1");
+    expect(prefill.contentEN).toBe(ENGLISH);
+    expect(prefill.contentSE).toBe("");
+  });
+
+  it("puts a Swedish reply from an English queue in the Swedish content", () => {
+    const prefill = promotionPrefill(SWEDISH, "en", "user-1");
+    expect(prefill.contentSE).toBe(SWEDISH);
+    expect(prefill.contentEN).toBe("");
+  });
+
+  it("falls back to the queue for a line that does not say", () => {
+    expect(promotionPrefill("OK!", "en", "user-1").contentEN).toBe("OK!");
+    expect(promotionPrefill("OK!", "se", "user-1").contentSE).toBe("OK!");
+  });
+
+  it("falls back to Swedish when neither the line nor the queue says", () => {
+    const prefill = promotionPrefill("ABC1234", undefined, "user-1");
+    expect(prefill.contentSE).toBe("ABC1234");
+    expect(prefill.contentEN).toBe("");
+  });
+
+  it("routes a mined English line from Swedish and unreadable queues to English", () => {
+    for (const lang of ["se", undefined] as const) {
+      const history = historyOf(
+        conversation("1", [agentSaid(ENGLISH, 1)], lang),
+        conversation("2", [agentSaid(ENGLISH, 2)], lang),
+        conversation("3", [agentSaid(ENGLISH, 3)], lang)
+      );
+      const [suggestion] = mineSuggestions(history, noTemplates);
+      const prefill = promotionPrefill(suggestion.text, suggestion.lang, "user-1");
+      expect(prefill.contentEN).toBe(ENGLISH);
+      expect(prefill.contentSE).toBe("");
+    }
+  });
+});
+
+describe("mineSuggestions, the language of a line said in several chats", () => {
+  it("goes with the language most of its chats were held in, not the latest", () => {
+    const history = historyOf(
+      conversation("en1", [agentSaid("Have a nice day!", 1)], "en"),
+      conversation("en2", [agentSaid("Have a nice day!", 2)], "en"),
+      conversation("se1", [agentSaid("Have a nice day!", 9)], "se")
+    );
+
+    const [suggestion] = mineSuggestions(history, noTemplates);
+    expect(suggestion.count).toBe(3);
+    expect(suggestion.lang).toBe("en");
+    expect(suggestion.variants[0].lang).toBe("en");
+  });
+
+  it("does not let a later chat of unknown language erase a known one", () => {
+    const history = historyOf(
+      conversation("en1", [agentSaid("Have a nice day!", 1)], "en"),
+      conversation("en2", [agentSaid("Have a nice day!", 2)], "en"),
+      conversation("unk", [agentSaid("Have a nice day!", 9)])
+    );
+
+    const [suggestion] = mineSuggestions(history, noTemplates);
+    expect(suggestion.lang).toBe("en");
+    expect(suggestion.variants[0].lang).toBe("en");
+    // The text shown is still the latest occurrence's.
+    expect(suggestion.variants[0].ts).toBe(at(9));
+  });
+
+  it("breaks a tie on the latest chat whose language was known", () => {
+    const history = historyOf(
+      conversation("se1", [agentSaid("Okej, tack!", 1)], "se"),
+      conversation("en1", [agentSaid("Okej, tack!", 5)], "en"),
+      conversation("unk", [agentSaid("Okej, tack!", 9)])
+    );
+
+    expect(mineSuggestions(history, noTemplates)[0].lang).toBe("en");
+  });
+
+  it("knows no language when none of its chats did", () => {
+    const history = historyOf(
+      conversation("a", repeated("Okej, tack!", 3))
+    );
+
+    expect(mineSuggestions(history, noTemplates)[0].lang).toBeUndefined();
+  });
+});
+
+describe("mineSuggestions, on suggestions already promoted", () => {
+  it("falls silent for a promoted line even after its template was generalized", () => {
+    const line = "Tack Anna, jag har nu bokat om din resa till 14:05.";
+    const history = historyOf(conversation("a", repeated(line, 3), "se"));
+    // What the agent saved no longer reads as the line it came from.
+    const saved = mirrorOf({ contentSE: "Jag har nu bokat om din resa." });
+    expect(mineSuggestions(history, saved)).toHaveLength(1);
+
+    const promoted = new Set([normalizeKey(line)]);
+    expect(mineSuggestions(history, saved, (key) => promoted.has(key))).toEqual([]);
+  });
+
+  it("falls silent for a short line with the name trimmed", () => {
+    const line = "Ett ögonblick Anna!";
+    const history = historyOf(conversation("a", repeated(line, 3), "se"));
+    const saved = mirrorOf({ contentSE: "Ett ögonblick!" });
+
+    const promoted = new Set([normalizeKey(line)]);
+    expect(mineSuggestions(history, saved, (key) => promoted.has(key))).toEqual([]);
+  });
+
+  it("silences the whole cluster when any one of its wordings was promoted", () => {
+    const history = historyOf(
+      conversation("a", repeated("Jag kollar det åt dig, ett ögonblick.", 3, 0)),
+      conversation("b", repeated("Jag kollar det åt dig, ett ögonblick!", 2, 10))
+    );
+    const [suggestion] = mineSuggestions(history, noTemplates);
+    expect(suggestion.variants).toHaveLength(2);
+
+    const promoted = suggestion.variants[1].key;
+    expect(
+      mineSuggestions(history, noTemplates, (key) => key === promoted)
+    ).toEqual([]);
+  });
+
+  it("fills the strip from below when a promoted line leaves it", () => {
+    // Eleven lines said three times each: one more than the strip holds.
+    const lines = Array.from({ length: 11 }, (_, i) => "Rad nummer " + i + " här.");
+    const history = historyOf(
+      ...lines.map((line, i) => conversation("c" + i, repeated(line, 3, i * 5)))
+    );
+    const all = mineSuggestions(history, noTemplates);
+    expect(all).toHaveLength(10);
+
+    const gone = all[0].key;
+    const after = mineSuggestions(history, noTemplates, (key) => key === gone);
+    expect(after).toHaveLength(10);
+    expect(after.map((s) => s.key)).not.toContain(gone);
+  });
+});

@@ -46,7 +46,10 @@ export function onCollectionUpdate(
   const unsubscribe = onSnapshot(q, (querySnapshot) => {
     const data: DocumentData[] = [];
     querySnapshot.forEach((doc) => {
-      data.push({ id: doc.id, ...doc.data() });
+      // The doc id goes last, so it wins: an edit could once write the id back
+      // into the doc as a field, and a stored `id` must never outrank the key
+      // the doc actually lives under - every update and delete is sent there.
+      data.push({ ...doc.data(), id: doc.id });
     });
     callback(data);
   });
@@ -65,7 +68,8 @@ export function onUserCollectionUpdate(
   const unsubscribe = onSnapshot(q, (querySnapshot) => {
     const data: DocumentData[] = [];
     querySnapshot.forEach((doc) => {
-      data.push({ id: doc.id, ...doc.data() });
+      // The doc id wins over any stored `id` field, as above.
+      data.push({ ...doc.data(), id: doc.id });
     });
     callback(data);
   });

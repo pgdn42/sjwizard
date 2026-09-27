@@ -1,9 +1,10 @@
 // What the history page reads, and the only place it talks to chrome.storage.
 //
-// Both keys below are RESTATED here rather than imported, and that is the
-// point: "sjw:chatHistory" is written by src/content/capture/store.ts and
-// "sjw:chatTemplates" by src/sync/autocompleteBridge.ts, both of which are
-// bundled into - or alongside - a classic content script. Sharing a constant
+// The two keys other modules write are RESTATED here rather than imported, and
+// that is the point: "sjw:chatHistory" is written by
+// src/content/capture/store.ts and "sjw:chatTemplates" by
+// src/sync/autocompleteBridge.ts, both of which are bundled into - or
+// alongside - a classic content script. Sharing a constant
 // with them would mean a value import across that boundary, and a value import
 // is how page code ends up in a content-script chunk. The types come over as
 // types, which erase; the strings are copied, and the writers are named so the
@@ -26,6 +27,23 @@ const HISTORY_KEY = "sjw:chatHistory";
 /** The mirrored chat templates. Written by src/sync/autocompleteBridge.ts. */
 const TEMPLATES_KEY = "sjw:chatTemplates";
 
+/**
+ * The suggestions this page has already turned into templates, as
+ * `{ [hash]: expiresAtMs }`. Unlike the two above, this key is the page's own:
+ * nothing else reads or writes it, so it is declared here and nowhere else.
+ * Only hashes of the lines' keys go in (see hash.ts) - never the text, and
+ * never anywhere but this browser.
+ */
+const PROMOTED_KEY = "sjw:promotedSuggestions";
+
+/**
+ * How long a promoted suggestion stays silenced. Far longer than the history
+ * itself lasts, so a line the agent keeps saying after saving it does not come
+ * back on the next shift - and not forever, so a template deleted since is
+ * allowed to be suggested again eventually.
+ */
+const PROMOTED_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
 /** Turns the dev seed on when the page is opened outside the extension. */
 const SEED_FLAG = "seed";
 
@@ -40,21 +58,23 @@ const noop = () => {};
 export interface HistorySnapshot {
   history: ChatHistoryStore;
   mirror: ChatTemplateMirror;
+  /** Hashes of the suggestion keys already promoted, expired ones dropped. */
+  promoted: ReadonlySet<string>;
   /** True only when the read itself was rejected. */
   error: boolean;
 }
 
 /**
- * The current contents of both keys. Never rejects: a read that fails comes
- * back flagged, so the page can say so instead of rendering an empty history
- * that would read as "nothing was captured".
+ * The current contents of every key the page reads. Never rejects: a read
+ * that fails comes back flagged, so the page can say so instead of rendering
+ * an empty history that would read as "nothing was captured".
  */
 export async function loadHistorySnapshot(): Promise<HistorySnapshot> {
   const area = localArea();
   if (!area) return devSnapshot();
 
   try {
-    const stored = await area.get([HISTORY_KEY, TEMPLATES_KEY]);
+    const stored = await area.get([HISTORY_KEY, TEMPLATES_KEY, PROMOTED_KEY]);
     return snapshotFrom(stored);
   } catch (error) {
     console.warn("SJ Wizard: could not read the captured chat history.", error);
@@ -63,9 +83,10 @@ export async function loadHistorySnapshot(): Promise<HistorySnapshot> {
 }
 
 /**
- * Calls back whenever either key changes, so an open page follows a chat that
- * is still happening. The callback carries nothing: the page re-reads, which
- * keeps one parsing path instead of two. Returns the unsubscribe.
+ * Calls back whenever one of those keys changes, so an open page follows a
+ * chat that is still happening. The callback carries nothing: the page
+ * re-reads, which keeps one parsing path instead of two. Returns the
+ * unsubscribe.
  */
 export function subscribe(onChange: () => void): () => void {
   const event = changeEvent();
@@ -76,9 +97,17 @@ export function subscribe(onChange: () => void): () => void {
     areaName: string
   ) => {
     if (areaName !== "local") return;
-    // Both keys share the area with the panel's own settings, which change for
-    // reasons that have nothing to do with this page.
-    if (!(HISTORY_KEY in changes) && !(TEMPLATES_KEY in changes)) return;
+    // The keys share the area with the panel's own settings, which change for
+    // reasons that have nothing to do with this page. The promoted set is
+    // followed too, so a template saved from another open history tab clears
+    // its suggestion here as well.
+    if (
+      !(HISTORY_KEY in changes) &&
+      !(TEMPLATES_KEY in changes) &&
+      !(PROMOTED_KEY in changes)
+    ) {
+      return;
+    }
     onChange();
   };
 
@@ -87,20 +116,67 @@ export function subscribe(onChange: () => void): () => void {
 }
 
 /**
- * Whatever a `get` of both keys handed back, as a snapshot. A payload this
- * build cannot read - half-written, hand-edited, or left by a version that
- * filed things differently - is replaced by its empty shape rather than
- * repaired, which is the same call the writer's own reader makes. The two keys
- * are read independently, so a broken one costs only itself.
+ * Remembers that the suggestion keys behind these hashes have been promoted,
+ * for the next thirty days. Read, pruned and written back whole, so an entry
+ * that has expired is dropped the next time anything is remembered. Never
+ * rejects: forgetting only means a card comes back, and a failed write must not
+ * turn a template that did save into an error.
+ */
+export async function rememberPromoted(
+  hashes: readonly string[],
+  now: number = Date.now()
+): Promise<void> {
+  const area = localArea();
+  if (!area || hashes.length === 0) return;
+
+  try {
+    const stored = await area.get(PROMOTED_KEY);
+    const next = livePromoted(valueAt(stored, PROMOTED_KEY), now);
+    for (const hash of hashes) next[hash] = now + PROMOTED_TTL_MS;
+    await area.set({ [PROMOTED_KEY]: next });
+  } catch (error) {
+    console.warn("SJ Wizard: could not remember a promoted suggestion.", error);
+  }
+}
+
+/**
+ * Whatever a `get` handed back, as a snapshot. A payload this build cannot
+ * read - half-written, hand-edited, or left by a version that filed things
+ * differently - is replaced by its empty shape rather than repaired, which is
+ * the same call the writer's own reader makes. The keys are read
+ * independently, so a broken one costs only itself.
  *
  * Exported for its unit tests; `loadHistorySnapshot` is its only caller.
  */
-export function snapshotFrom(stored: unknown): HistorySnapshot {
+export function snapshotFrom(
+  stored: unknown,
+  now: number = Date.now()
+): HistorySnapshot {
   return {
     history: asHistory(valueAt(stored, HISTORY_KEY)),
     mirror: asMirror(valueAt(stored, TEMPLATES_KEY)),
+    promoted: new Set(Object.keys(livePromoted(valueAt(stored, PROMOTED_KEY), now))),
     error: false,
   };
+}
+
+/**
+ * The promoted map with everything expired - or unreadable - left out. This is
+ * where the pruning happens: every read goes through it, and the only write
+ * starts from what it returns.
+ *
+ * Exported for its unit tests.
+ */
+export function livePromoted(
+  value: unknown,
+  now: number
+): { [hash: string]: number } {
+  const live: { [hash: string]: number } = {};
+  if (!value || typeof value !== "object" || Array.isArray(value)) return live;
+  for (const [hash, expiresAt] of Object.entries(value)) {
+    if (typeof expiresAt === "number" && expiresAt > now) live[hash] = expiresAt;
+  }
+  return live;
 }
 
 /** The value under `key` in whatever shape the area handed back. */
@@ -162,16 +238,23 @@ const emptyMirror = (): ChatTemplateMirror => ({ updatedAt: "", templates: [] })
 const emptySnapshot = (): HistorySnapshot => ({
   history: emptyHistory(),
   mirror: emptyMirror(),
+  promoted: new Set(),
   error: false,
 });
 
 /**
  * What the page shows with no extension around it: the sample data when the
- * address asks for it, and an honest empty state when it does not.
+ * address asks for it, and an honest empty state when it does not. Nothing is
+ * remembered as promoted there; the page keeps its own saves in memory.
  */
 function devSnapshot(): HistorySnapshot {
   if (typeof location !== "undefined" && location.search.includes(SEED_FLAG)) {
-    return { history: seedHistory, mirror: seedMirror, error: false };
+    return {
+      history: seedHistory,
+      mirror: seedMirror,
+      promoted: new Set(),
+      error: false,
+    };
   }
   return emptySnapshot();
 }

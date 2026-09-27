@@ -36,6 +36,7 @@ import type {
 } from "../content/capture/types";
 import type { ChatTemplateMirror } from "../content/autocomplete/types";
 import type { ChatTemplateData } from "../types";
+import { guessLineLang } from "./lineLang";
 
 /**
  * Senders that arrive on our side of the transcript and are not an agent
@@ -54,9 +55,13 @@ export interface Variant {
   count: number;
   /** The most recent occurrence, exactly as it was sent. */
   text: string;
-  /** The language of the conversation that occurrence came from, if known. */
+  /**
+   * The language most of its occurrences were held in, going by their
+   * conversations' queues - the latest of those on a tie, and undefined only
+   * when no occurrence came from a queue that said.
+   */
   lang?: ChatLang;
-  /** The timestamp `text` and `lang` were taken from: the latest so far. */
+  /** The timestamp `text` was taken from: the latest so far. */
   ts: number;
 }
 
@@ -72,7 +77,7 @@ export interface Suggestion {
   count: number;
   /** The representative's most recent occurrence, exactly as it was sent. */
   text: string;
-  /** The language of the conversation that occurrence came from, if known. */
+  /** The representative's language, decided the way `Variant.lang` is. */
   lang?: ChatLang;
   /**
    * Most repeated first, most recent of a tie - so `variants[0]` is the
@@ -142,15 +147,25 @@ export function isPromotable(message: ChatHistoryMessage): boolean {
  * silences the whole cluster it matches, however far down it - the agent has
  * that sentence saved, and being offered the version of it they typed on a bad
  * day is exactly the noise the strip is supposed to not be.
+ *
+ * `promoted` is the other way a cluster falls silent: a wording the agent has
+ * already saved a template from, whatever the template ended up saying. The
+ * page is built around generalizing a line before saving it - the name out,
+ * the time out - and a generalized template no longer reads as the line it
+ * was made from, so matching on text alone would put the card straight back.
+ * It is asked per variant key, so the miner never learns how the page
+ * remembers.
  */
 export function mineSuggestions(
   history: ChatHistoryStore,
-  mirror: ChatTemplateMirror
+  mirror: ChatTemplateMirror,
+  promoted: (key: string) => boolean = () => false
 ): Suggestion[] {
   const saved = savedLines(mirror);
 
   return clusterVariants(countExactRepeats(history))
     .filter((cluster) => !isSilenced(cluster, saved))
+    .filter((cluster) => !cluster.variants.some((v) => promoted(v.key)))
     .filter((cluster) => cluster.count > THRESHOLD)
     .sort((a, b) => b.count - a.count || b.ts - a.ts)
     .slice(0, MAX_SUGGESTIONS)
@@ -166,9 +181,12 @@ export function mineSuggestions(
  * leaving it off is what makes a promotion a new template rather than a
  * silent overwrite of whichever one happened to be open last.
  *
- * The text goes in the language the conversation was held in - and in Swedish
- * when the queue name never said, because Swedish is the ordinary case and the
- * modal requires the Swedish content to be filled before it will save. The
+ * The text goes in the language it is written in, read off the text itself:
+ * a queue says only where a chat was routed, and an English reply on a Swedish
+ * queue is an English line. Only when the text will not say does the
+ * conversation's language decide - and Swedish when neither does, because
+ * Swedish is the ordinary case. The modal saves a template in either language
+ * or both, so whichever side the line lands on is enough to save it. The
  * labels stay empty: naming the template is the one thing the agent has to do,
  * and the modal will not let them past it.
  */
@@ -177,7 +195,7 @@ export function promotionPrefill(
   lang: ChatLang | undefined,
   ownerId: string
 ): ChatTemplateData {
-  const english = lang === "en";
+  const english = (guessLineLang(text) ?? lang ?? "se") === "en";
   return {
     labelSE: "",
     contentSE: english ? "" : text,
@@ -213,28 +231,41 @@ interface SavedLine {
 }
 
 /**
+ * How often one wording was said in each language its conversations knew, and
+ * which known language it was said in last - the tie-break.
+ */
+interface LangTally {
+  en: number;
+  se: number;
+  latest?: ChatLang;
+  latestTs: number;
+}
+
+/**
  * Every promotable line in the history, counted under its exact key, ordered
  * the way the clustering below needs to read them: most repeated first, most
  * recent of a tie, so that whichever wording an agent settled on is the one
  * every other wording gets measured against.
+ *
+ * The text shown is the latest occurrence's, but the language is a vote. One
+ * sentence said in two English chats and then once in a Swedish-queued one is
+ * still an English sentence, and a chat whose queue said nothing knows nothing
+ * about it - so it does not get to erase what the others knew.
  */
 function countExactRepeats(history: ChatHistoryStore): Variant[] {
   const groups = new Map<string, Variant>();
+  const tallies = new Map<string, LangTally>();
 
   for (const conversation of Object.values(history.conversations)) {
     for (const message of conversation.messages) {
       if (!isPromotable(message)) continue;
 
       const key = normalizeKey(message.text);
+      tally(tallies, key, conversation.lang, message.ts);
+
       const group = groups.get(key);
       if (!group) {
-        groups.set(key, {
-          key,
-          count: 1,
-          text: message.text,
-          ts: message.ts,
-          lang: conversation.lang,
-        });
+        groups.set(key, { key, count: 1, text: message.text, ts: message.ts });
         continue;
       }
 
@@ -244,12 +275,42 @@ function countExactRepeats(history: ChatHistoryStore): Variant[] {
       if (message.ts > group.ts) {
         group.text = message.text;
         group.ts = message.ts;
-        group.lang = conversation.lang;
       }
     }
   }
 
+  for (const group of groups.values()) {
+    const lang = majorityLang(tallies.get(group.key));
+    if (lang) group.lang = lang;
+  }
+
   return [...groups.values()].sort((a, b) => b.count - a.count || b.ts - a.ts);
+}
+
+/** One occurrence's language counted, when its conversation knew it. */
+function tally(
+  tallies: Map<string, LangTally>,
+  key: string,
+  lang: ChatLang | undefined,
+  ts: number
+): void {
+  if (lang !== "en" && lang !== "se") return;
+  const entry = tallies.get(key) ?? { en: 0, se: 0, latestTs: -Infinity };
+  entry[lang] += 1;
+  // Strictly later, for the same reason the shown text is.
+  if (ts > entry.latestTs) {
+    entry.latest = lang;
+    entry.latestTs = ts;
+  }
+  tallies.set(key, entry);
+}
+
+/** The known language said most, the latest known one on a tie. */
+function majorityLang(entry: LangTally | undefined): ChatLang | undefined {
+  if (!entry) return undefined;
+  if (entry.en > entry.se) return "en";
+  if (entry.se > entry.en) return "se";
+  return entry.latest;
 }
 
 /**
