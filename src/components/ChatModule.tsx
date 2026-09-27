@@ -21,7 +21,15 @@ import SendIcon from "../assets/sendIcon";
 import { ChatTemplateModal } from "./ChatTemplateModal";
 import { DynamicButtonRow } from "./DynamicButtonRow";
 import { MarqueeText } from "./MarqueeText";
-import { sortChatTemplates } from "../utils/chatTemplateSort";
+import {
+  sortChatTemplates,
+  chatTemplateLabel,
+  chatTemplateMatches,
+  effectiveChatLang,
+  hasChatLang,
+  preferredChatLang,
+  type ChatLang,
+} from "../utils/chatTemplateSort";
 import {
   getAutocompleteEnabled,
   setAutocompleteEnabled as persistAutocompleteEnabled,
@@ -60,6 +68,29 @@ function canOpenHistory(): boolean {
   return (
     typeof chrome?.tabs?.create === "function" &&
     typeof chrome?.runtime?.getURL === "function"
+  );
+}
+
+/**
+ * Stands in for the button of a language the template has no text in. A
+ * blank, clickable button that silently did nothing read as broken; this one
+ * is disabled (the global button:disabled rule dims it) and says why. Only the
+ * owner has the pencil, so only the owner is told to use it.
+ */
+function MissingLangButton({ lang, canEdit }: { lang: ChatLang; canEdit: boolean }) {
+  const language = lang === "SE" ? "Swedish" : "English";
+  const hint = canEdit
+    ? `No ${language} version - edit the template to add one`
+    : `No ${language} version`;
+  return (
+    <button
+      className="chat-template-button chat-template-button-missing"
+      disabled
+      title={hint}
+      aria-label={hint}
+    >
+      {lang === "SE" ? <FlagSE /> : <FlagGB />} <MarqueeText text="-" />
+    </button>
   );
 }
 
@@ -142,8 +173,14 @@ export function ChatModule({
   const [templateToEdit, setTemplateToEdit] = useState<ChatTemplateData | null>(null);
 
   // --- Navigation State ---
+  // The selection is remembered by template id as well as by index. The list
+  // is rebuilt on every Firestore snapshot - any agent saving any public
+  // template sends one - and a snapshot can shift rows; following the id keeps
+  // the agent's row under the cursor. The index is the fallback when that
+  // template is gone, clamped to the list so it never points past the end.
   const [selectedIndex, setSelectedIndex] = useState(0);
-  const [selectedLang, setSelectedLang] = useState<"SE" | "EN">("SE");
+  const [selectedId, setSelectedId] = useState<string | undefined>(undefined);
+  const [selectedLang, setSelectedLang] = useState<ChatLang>("SE");
 
   // --- Click Mode (copy to clipboard vs insert into CXone chat) ---
   const [clickMode, setClickMode] = useState<ClickMode>(() =>
@@ -194,15 +231,30 @@ export function ChatModule({
   );
 
   // Filter: Matches if search text is in EITHER Swedish OR English label
-  const filteredTemplates = useMemo(() => {
-    return orderedTemplates.filter((t) => {
-      const query = searchText.toLowerCase();
-      return (
-        (t.labelSE && t.labelSE.toLowerCase().includes(query)) ||
-        (t.labelEN && t.labelEN.toLowerCase().includes(query))
-      );
-    });
-  }, [orderedTemplates, searchText]);
+  const filteredTemplates = useMemo(
+    () => orderedTemplates.filter((t) => chatTemplateMatches(t, searchText)),
+    [orderedTemplates, searchText]
+  );
+
+  const idIndex =
+    selectedId === undefined
+      ? -1
+      : filteredTemplates.findIndex((t) => t.id === selectedId);
+  const activeIndex =
+    idIndex !== -1
+      ? idIndex
+      : Math.min(selectedIndex, Math.max(0, filteredTemplates.length - 1));
+  const activeTemplate = filteredTemplates[activeIndex];
+  // The language the selected row will actually use: a one-language row
+  // answers in the language it has, whatever the agent last chose.
+  const activeLang = activeTemplate
+    ? effectiveChatLang(activeTemplate, selectedLang)
+    : selectedLang;
+
+  const selectRow = (index: number) => {
+    setSelectedIndex(index);
+    setSelectedId(filteredTemplates[index]?.id);
+  };
 
   // Reordering while a search filter is active would be ambiguous
   const dragDisabled = searchText.trim().length > 0 || !onOrderChange;
@@ -222,41 +274,32 @@ export function ChatModule({
   };
 
   // --- Smart Selection Logic ---
-  // When search results update, reset row to 0 AND detect best language match
-  useEffect(() => {
+  // A new search moves the selection to the first hit and picks its best
+  // language. This runs from the input's change handler, not from an effect on
+  // the filtered list: that list is a new array on every Firestore snapshot,
+  // and an effect on it snapped the agent's arrowed-to row and language back
+  // to the top whenever anyone saved a template.
+  const handleSearchChange = (value: string) => {
+    setSearchText(value);
+    const firstMatch = orderedTemplates.find((t) =>
+      chatTemplateMatches(t, value)
+    );
     setSelectedIndex(0);
-
-    if (filteredTemplates.length > 0 && searchText) {
-      const firstMatch = filteredTemplates[0];
-      const query = searchText.toLowerCase();
-
-      const matchSE = firstMatch.labelSE?.toLowerCase().includes(query);
-      const matchEN = firstMatch.labelEN?.toLowerCase().includes(query);
-
-      // If the query exists in English label but NOT in Swedish label, default to English.
-      // Otherwise (matches both or only Swedish), default to Swedish.
-      if (matchEN && !matchSE) {
-        setSelectedLang("EN");
-      } else {
-        setSelectedLang("SE");
-      }
-    } else {
-      // If search is cleared, reset to default Swedish
-      setSelectedLang("SE");
-    }
-  }, [filteredTemplates, searchText]);
+    setSelectedId(firstMatch?.id);
+    setSelectedLang(preferredChatLang(firstMatch, value));
+  };
 
   // Auto-scroll to selected item
   useEffect(() => {
     if (listRef.current) {
       const selectedElement = listRef.current.querySelector(
-        `[data-index="${selectedIndex}"]`
+        `[data-index="${activeIndex}"]`
       );
       if (selectedElement) {
         selectedElement.scrollIntoView({ block: "nearest", behavior: "smooth" });
       }
     }
-  }, [selectedIndex]);
+  }, [activeIndex]);
 
   const insertIntoChat = (text: string) => {
     chrome.tabs.query({ url: "*://*.nicecxone.com/*" }, (tabs) => {
@@ -312,34 +355,39 @@ export function ChatModule({
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (filteredTemplates.length === 0) return;
 
+    // Arrowing across rows keeps the chosen language; a row that lacks it is
+    // read through effectiveChatLang. Arrowing sideways onto a language the
+    // row does not have is refused, so the choice never lands on a blank.
     switch (e.key) {
       case "ArrowDown":
         e.preventDefault();
-        setSelectedIndex((prev) =>
-          prev < filteredTemplates.length - 1 ? prev + 1 : prev
-        );
+        selectRow(Math.min(activeIndex + 1, filteredTemplates.length - 1));
         break;
       case "ArrowUp":
         e.preventDefault();
-        setSelectedIndex((prev) => (prev > 0 ? prev - 1 : 0));
+        selectRow(Math.max(activeIndex - 1, 0));
         break;
       case "ArrowRight":
         e.preventDefault();
-        setSelectedLang("EN");
+        if (activeTemplate && hasChatLang(activeTemplate, "EN")) {
+          setSelectedLang("EN");
+        }
         break;
       case "ArrowLeft":
         e.preventDefault();
-        setSelectedLang("SE");
-        break;
-      case "Enter":
-        e.preventDefault();
-        const template = filteredTemplates[selectedIndex];
-        if (template) {
-          const content =
-            selectedLang === "SE" ? template.contentSE : template.contentEN;
-          handleUseTemplate(content);
+        if (activeTemplate && hasChatLang(activeTemplate, "SE")) {
+          setSelectedLang("SE");
         }
         break;
+      case "Enter": {
+        e.preventDefault();
+        if (activeTemplate && hasChatLang(activeTemplate, activeLang)) {
+          handleUseTemplate(
+            activeLang === "SE" ? activeTemplate.contentSE : activeTemplate.contentEN
+          );
+        }
+        break;
+      }
     }
   };
 
@@ -365,7 +413,9 @@ export function ChatModule({
           >
             {filteredTemplates.map((t, index) => {
               const isOwner = t.ownerId === userId;
-              const isSelected = index === selectedIndex;
+              const isSelected = index === activeIndex;
+              const hasSE = hasChatLang(t, "SE");
+              const hasEN = hasChatLang(t, "EN");
 
               return (
                 <SortableChatRow
@@ -374,37 +424,45 @@ export function ChatModule({
                   index={index}
                   isSelected={isSelected}
                   dragDisabled={dragDisabled}
-                  onSelect={() => setSelectedIndex(index)}
+                  onSelect={() => selectRow(index)}
                 >
                   {/* Swedish Button */}
-                  <button
-                    className={`chat-template-button ${
-                      isSelected && selectedLang === "SE" ? "highlighted-btn" : ""
-                    }`}
-                    onClick={() => {
-                      setSelectedIndex(index);
-                      setSelectedLang("SE");
-                      handleUseTemplate(t.contentSE);
-                    }}
-                    title={t.contentSE}
-                  >
-                    <FlagSE /> <MarqueeText text={t.labelSE} />
-                  </button>
+                  {hasSE ? (
+                    <button
+                      className={`chat-template-button ${
+                        isSelected && activeLang === "SE" ? "highlighted-btn" : ""
+                      }`}
+                      onClick={() => {
+                        selectRow(index);
+                        setSelectedLang("SE");
+                        handleUseTemplate(t.contentSE);
+                      }}
+                      title={t.contentSE}
+                    >
+                      <FlagSE /> <MarqueeText text={chatTemplateLabel(t, "SE")} />
+                    </button>
+                  ) : (
+                    <MissingLangButton lang="SE" canEdit={isOwner} />
+                  )}
 
                   {/* English Button */}
-                  <button
-                    className={`chat-template-button ${
-                      isSelected && selectedLang === "EN" ? "highlighted-btn" : ""
-                    }`}
-                    onClick={() => {
-                      setSelectedIndex(index);
-                      setSelectedLang("EN");
-                      handleUseTemplate(t.contentEN);
-                    }}
-                    title={t.contentEN}
-                  >
-                    <FlagGB /> <MarqueeText text={t.labelEN} />
-                  </button>
+                  {hasEN ? (
+                    <button
+                      className={`chat-template-button ${
+                        isSelected && activeLang === "EN" ? "highlighted-btn" : ""
+                      }`}
+                      onClick={() => {
+                        selectRow(index);
+                        setSelectedLang("EN");
+                        handleUseTemplate(t.contentEN);
+                      }}
+                      title={t.contentEN}
+                    >
+                      <FlagGB /> <MarqueeText text={chatTemplateLabel(t, "EN")} />
+                    </button>
+                  ) : (
+                    <MissingLangButton lang="EN" canEdit={isOwner} />
+                  )}
 
                   {/* Edit Icon */}
                   {isOwner && (
@@ -432,7 +490,7 @@ export function ChatModule({
             type="text"
             placeholder="Search templates..."
             value={searchText}
-            onChange={(e) => setSearchText(e.target.value)}
+            onChange={(e) => handleSearchChange(e.target.value)}
             onKeyDown={handleKeyDown}
             className="input"
           />
