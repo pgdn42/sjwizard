@@ -650,3 +650,442 @@ describe("match - completeWhole", () => {
     expect(nextSegment(index, "bi-whole", "SE", 2)).toBeNull();
   });
 });
+
+// --- Typography ------------------------------------------------------------
+
+describe("match - typographic folding", () => {
+  // CXone and pasted text carry curly apostrophes; a keyboard types straight
+  // ones. An English contraction puts one within the first three characters,
+  // so without folding such a sentence could not be reached at all.
+  it("matches a curly apostrophe in the template with a straight one typed", () => {
+    const index = buildIndex(mirror(tpl("t", "", "I’ll check that for you.")));
+    expect(match(index, w("I'll ch"))).toEqual({
+      completion: "eck that for you.",
+      templateId: "t",
+      language: "EN",
+      segmentIndex: 0,
+      kind: "continuation",
+      replaceLength: 0,
+    });
+  });
+
+  it("matches a straight apostrophe in the template with a curly one typed", () => {
+    const index = buildIndex(mirror(tpl("t", "", "I'll check that for you.")));
+    expect(expectMatch(index, w("I’ll ch")).completion).toBe(
+      "eck that for you."
+    );
+  });
+
+  it("reaches a sentence whose apostrophe falls inside the minimum window", () => {
+    const index = buildIndex(mirror(tpl("t", "", "I’m on it.")));
+    expect(expectMatch(index, w("I'm")).completion).toBe(" on it.");
+  });
+
+  it("folds the other apostrophe look-alikes too", () => {
+    const index = buildIndex(mirror(tpl("t", "", "It's done.")));
+    for (const apostrophe of ["‘", "ʼ", "´"]) {
+      expect(expectMatch(index, w(`It${apostrophe}s d`)).completion).toBe(
+        "one."
+      );
+    }
+  });
+
+  it("slices the completion from the template, typography included", () => {
+    const index = buildIndex(
+      mirror(tpl("t", "", "It’s done, we’re on it."))
+    );
+    // Typed straight, offered curly: the template's own apostrophe is what
+    // gets inserted, past a folded character the offsets had to carry.
+    expect(expectMatch(index, w("it's d")).completion).toBe(
+      "one, we’re on it."
+    );
+    // The same from a mid-sentence anchor that sits after a folded character.
+    expect(expectMatch(index, w("we're o")).completion).toBe("n it.");
+  });
+
+  it("folds curly double quotes to straight ones", () => {
+    const index = buildIndex(
+      mirror(tpl("t", "Gå till ”Mina resor” i appen."))
+    );
+    expect(expectMatch(index, w('gå till "mina r')).completion).toBe(
+      "esor” i appen."
+    );
+    const low = buildIndex(mirror(tpl("t", "Klicka på „Boka“.")));
+    expect(expectMatch(low, w('klicka på "bo')).completion).toBe(
+      "ka“."
+    );
+  });
+
+  it("folds en and em dashes to a hyphen, both ways", () => {
+    const en = buildIndex(mirror(tpl("t", "", "It takes 5–10 minutes.")));
+    expect(expectMatch(en, w("it takes 5-10 m")).completion).toBe("inutes.");
+
+    const hyphen = buildIndex(mirror(tpl("t", "", "It takes 5-10 minutes.")));
+    expect(expectMatch(hyphen, w("it takes 5—10 m")).completion).toBe(
+      "inutes."
+    );
+  });
+
+  it("treats a no-break space as whitespace and collapses it into its run", () => {
+    const index = buildIndex(mirror(tpl("t", "Vi hörs snart.")));
+    expect(expectMatch(index, w("vi hörs sn")).completion).toBe("art.");
+    expect(expectMatch(index, w("vi hörs   sn")).completion).toBe(
+      "art."
+    );
+    // And it still marks a word start.
+    expect(expectMatch(index, w("snar")).completion).toBe("t.");
+  });
+
+  it("folds trigger codes the same way", () => {
+    const index = buildIndex(
+      mirror(tpl("code", TRIGGER_SE, "", { triggersSE: ["b’k"] }))
+    );
+    const hit = expectMatch(index, w("b'k"));
+    expect(hit.kind).toBe("trigger");
+    expect(hit.replaceLength).toBe(3);
+  });
+});
+
+// --- Unicode composition ---------------------------------------------------
+
+const COMPOSED = "Tack så mycket för att du väntade!";
+const DECOMPOSED = COMPOSED.normalize("NFD");
+
+describe("match - composed and decomposed åäö", () => {
+  it("really is comparing two different spellings", () => {
+    expect(DECOMPOSED).not.toBe(COMPOSED);
+    expect(DECOMPOSED.normalize("NFC")).toBe(COMPOSED);
+  });
+
+  it("completes a decomposed template from a composed window", () => {
+    const index = buildIndex(mirror(tpl("t", DECOMPOSED)));
+    const hit = expectMatch(index, w("Tack så my"));
+    // Composed, so it is well-formed and equal to what a keyboard would type.
+    expect(hit.completion).toBe("cket för att du väntade!");
+  });
+
+  it("completes a composed template from a decomposed window", () => {
+    const index = buildIndex(mirror(tpl("t", COMPOSED)));
+    expect(
+      expectMatch(index, w("Tack så my".normalize("NFD"))).completion
+    ).toBe("cket för att du väntade!");
+    // From a mid-sentence anchor, where the offsets run past two composed
+    // characters before the cut.
+    expect(
+      expectMatch(index, w("för att du vä".normalize("NFD")))
+        .completion
+    ).toBe("ntade!");
+  });
+
+  it("never cuts a decomposed letter in two", () => {
+    // Uncomposed, "Tack sa" was a prefix of the template and the completion
+    // began with a bare combining ring. Composed, it is simply not a match.
+    const index = buildIndex(mirror(tpl("t", DECOMPOSED)));
+    expect(match(index, w("Tack sa"))).toBeNull();
+  });
+
+  it("composes a completeWhole remainder too", () => {
+    const index = buildIndex(
+      mirror(
+        tpl("t", "Hej! Vänta.".normalize("NFD"), "", {
+          completeWhole: true,
+        })
+      )
+    );
+    expect(expectMatch(index, w("hej")).completion).toBe("! Vänta.");
+  });
+
+  it("matches a decomposed trigger against a composed one, replacing the raw code", () => {
+    const stored = buildIndex(
+      mirror(tpl("code", DECOMPOSED, "", { triggersSE: ["hå"] }))
+    );
+    const typed = "hå".normalize("NFD");
+    expect(match(stored, w(typed))).toEqual({
+      completion: COMPOSED,
+      templateId: "code",
+      language: "SE",
+      segmentIndex: 0,
+      kind: "trigger",
+      // Three units really sit in the composer, and accept has to remove all.
+      replaceLength: 3,
+    });
+
+    const decomposedCode = buildIndex(
+      mirror(tpl("code", COMPOSED, "", { triggersSE: [typed] }))
+    );
+    expect(expectMatch(decomposedCode, w("hå")).replaceLength).toBe(2);
+  });
+});
+
+// --- A sentence-start hit with nothing to offer ----------------------------
+
+describe("match - dead-end sentence starts", () => {
+  const SHORT = tpl("short", "", "Thank you for waiting.");
+  const WHOLE = tpl(
+    "whole",
+    "",
+    "Thank you for waiting. I can see the train was late.",
+    { completeWhole: true }
+  );
+
+  it("passes over an earlier template that has nothing left to offer", () => {
+    const index = buildIndex(mirror(SHORT, WHOLE));
+    expect(match(index, w("Thank you for waiting."))).toEqual({
+      completion: " I can see the train was late.",
+      templateId: "whole",
+      language: "EN",
+      segmentIndex: 1,
+      kind: "continuation",
+      replaceLength: 0,
+    });
+  });
+
+  it("offers the same whatever order the two templates rank in", () => {
+    const typed = w("Thank you for waiting.");
+    expect(match(buildIndex(mirror(SHORT, WHOLE)), typed)).toEqual(
+      match(buildIndex(mirror(WHOLE, SHORT)), typed)
+    );
+  });
+
+  it("passes over it for a later template the controller can chain through", () => {
+    const next = tpl(
+      "next",
+      "",
+      "Thank you for waiting. I can see the train was late."
+    );
+    const index = buildIndex(mirror(SHORT, next));
+    const hit = expectMatch(index, w("Thank you for waiting."));
+    expect(hit).toMatchObject({ templateId: "next", completion: "" });
+    expect(
+      nextSegment(index, hit.templateId, hit.language, hit.segmentIndex)?.text
+    ).toBe("I can see the train was late.");
+  });
+
+  it("keeps the earlier template while it still has characters to offer", () => {
+    // The documented tie-break: partial typing is settled by ranking alone.
+    const hit = expectMatch(
+      buildIndex(mirror(SHORT, WHOLE)),
+      w("Thank you for wa")
+    );
+    expect(hit).toMatchObject({ templateId: "short", completion: "iting." });
+  });
+
+  it("keeps the first dead end when no start hit has anything to offer", () => {
+    const index = buildIndex(
+      mirror(tpl("one", "Tack för idag."), tpl("two", "Tack för idag."))
+    );
+    expect(match(index, w("tack för idag."))).toEqual({
+      completion: "",
+      templateId: "one",
+      language: "SE",
+      segmentIndex: 0,
+      kind: "continuation",
+      replaceLength: 0,
+    });
+  });
+
+  it("still ranks a dead end above a mid-sentence hit", () => {
+    const index = buildIndex(
+      mirror(
+        tpl("mid", "Vi säger tack för att du väntade på oss."),
+        tpl("start", "Tack för att du väntade")
+      )
+    );
+    // "mid" ranks first and would offer " på oss."; the start hit still wins,
+    // with nothing to offer, exactly as before dead ends were set aside.
+    expect(
+      expectMatch(index, w("tack för att du väntade"))
+    ).toMatchObject({ templateId: "start", completion: "" });
+  });
+});
+
+// --- the chat's language ---------------------------------------------------
+
+describe("match - the chat's language", () => {
+  // autocomplete-lang-1: the same code in both fields always fired Swedish, so
+  // the English template it was written for could never be reached.
+  const sharedCodeIndex = () =>
+    buildIndex(
+      mirror(
+        tpl(
+          "bn",
+          "Kan du skicka bokningsnumret?",
+          "Could you send the booking number?",
+          { triggersSE: ["bn"], triggersEN: ["bn"] }
+        )
+      )
+    );
+
+  it("fires a code shared by both languages in the chat's language", () => {
+    const index = sharedCodeIndex();
+    for (const typed of ["bn", "BN", " bn"]) {
+      expect(match(index, w(typed), "EN")).toMatchObject({
+        language: "EN",
+        completion: "Could you send the booking number?",
+        kind: "trigger",
+      });
+      expect(match(index, w(typed), "SE")?.language).toBe("SE");
+    }
+  });
+
+  it("falls back to SE for a shared code when the chat's language is unknown", () => {
+    const hit = expectMatch(sharedCodeIndex(), w("bn"));
+    expect(hit.language).toBe("SE");
+    expect(hit.completion).toBe("Kan du skicka bokningsnumret?");
+  });
+
+  it("lets a later template's code in the chat's language win over an earlier one's", () => {
+    const index = buildIndex(
+      mirror(
+        tpl("A", "Hej! Hur kan jag hjälpa dig?", "", { triggersSE: ["hi"] }),
+        tpl("B", "Hej B.", "Hi! How can I help you?", { triggersEN: ["hi"] })
+      )
+    );
+    expect(match(index, w("hi"), "EN")).toMatchObject({
+      templateId: "B",
+      language: "EN",
+    });
+    // Without a preference the ranking order still decides.
+    expect(expectMatch(index, w("hi")).templateId).toBe("A");
+  });
+
+  it("keeps template order between equal codes of the same language", () => {
+    const index = buildIndex(
+      mirror(
+        tpl("first", "", "First template.", { triggersEN: ["mk"] }),
+        tpl("second", "", "Second template.", { triggersEN: ["mk"] })
+      )
+    );
+    expect(match(index, w("mk"), "EN")?.templateId).toBe("first");
+  });
+
+  it("falls back to the other language's code when the chat's has none", () => {
+    const index = buildIndex(
+      mirror(tpl("se", "Svenska mallen.", "", { triggersSE: ["mk"] }))
+    );
+    expect(match(index, w("mk"), "EN")?.language).toBe("SE");
+  });
+
+  // autocomplete-lang-2: a Swedish field holding a truncated copy of the
+  // English shadowed the real English text, for Tab and for completeWhole.
+  const truncatedCopyIndex = () =>
+    buildIndex(
+      mirror(
+        tpl(
+          "promoted",
+          "Could you send",
+          "Could you send your booking number? Thanks.",
+          { completeWhole: true }
+        )
+      )
+    );
+
+  it("completes a truncated SE copy's opening from the EN content in an English chat", () => {
+    expect(match(truncatedCopyIndex(), w("Could you se"), "EN")).toEqual({
+      completion: "nd your booking number? Thanks.",
+      templateId: "promoted",
+      language: "EN",
+      segmentIndex: 1,
+      kind: "continuation",
+      replaceLength: 0,
+    });
+  });
+
+  it("offers the EN remainder once the SE copy is typed out in full", () => {
+    // The SE copy is a dead end here, so this holds with or without a
+    // preference; the preference must not undo it.
+    for (const lang of ["EN", "SE", undefined] as const) {
+      expect(
+        match(truncatedCopyIndex(), w("Could you send"), lang)
+      ).toMatchObject({
+        language: "EN",
+        completion: " your booking number? Thanks.",
+      });
+    }
+  });
+
+  it("keeps SE first for a shared opening when the chat's language is unknown", () => {
+    expect(expectMatch(truncatedCopyIndex(), w("Could you se"))).toMatchObject({
+      language: "SE",
+      completion: "nd",
+    });
+  });
+
+  it("completes a first sentence shared by both languages in the chat's language", () => {
+    const index = buildIndex(
+      mirror(
+        tpl("bi", "Hello there. Välkommen till SJ.", "Hello there. Welcome to SJ.")
+      )
+    );
+    const en = expectMatch(index, w("hello th"));
+    expect(match(index, w("hello th"), "EN")).toEqual({
+      ...en,
+      language: "EN",
+    });
+    expect(match(index, w("hello th"), "SE")?.language).toBe("SE");
+    // Chaining stays in the matched language.
+    const hit = match(index, w("hello th"), "EN")!;
+    expect(
+      nextSegment(index, hit.templateId, hit.language, hit.segmentIndex)?.text
+    ).toBe("Welcome to SJ.");
+  });
+
+  it("prefers the chat's language across templates, ahead of template order", () => {
+    const index = buildIndex(
+      mirror(
+        tpl("se", "Tack för att du väntade.", ""),
+        tpl("en", "", "Tack för att du väntade, and welcome back.")
+      )
+    );
+    expect(match(index, w("tack för"), "EN")?.templateId).toBe("en");
+    expect(match(index, w("tack för"))?.templateId).toBe("se");
+  });
+
+  it("never lifts a mid-sentence hit in the chat's language over a sentence start", () => {
+    const index = buildIndex(
+      mirror(
+        tpl("start", "Tack för att du väntade.", ""),
+        tpl("mid", "", "We say tack för att du väntade.")
+      )
+    );
+    expect(match(index, w("tack för"), "EN")).toMatchObject({
+      templateId: "start",
+      language: "SE",
+    });
+  });
+
+  it("prefers the chat's language between two mid-sentence hits", () => {
+    const index = buildIndex(
+      mirror(
+        tpl("se", "Vi säger hej och välkommen.", ""),
+        tpl("en", "", "We say hej och welcome.")
+      )
+    );
+    expect(match(index, w("hej och"), "EN")).toMatchObject({
+      templateId: "en",
+      completion: " welcome.",
+    });
+    expect(match(index, w("hej och"))?.templateId).toBe("se");
+  });
+
+  it("never lets a dead end in the chat's language shadow a start with something to offer", () => {
+    const index = buildIndex(
+      mirror(
+        tpl("en-short", "", "Thank you for waiting."),
+        tpl("se-long", "Thank you for waiting. Vi hörs.", "")
+      )
+    );
+    expect(match(index, w("Thank you for waiting."), "EN")).toMatchObject({
+      templateId: "se-long",
+      completion: "",
+    });
+  });
+
+  it("picks the dead end in the chat's language when nothing has more to offer", () => {
+    const index = buildIndex(
+      mirror(tpl("se", "Tack för idag.", ""), tpl("en", "", "Tack för idag."))
+    );
+    expect(match(index, w("tack för idag."), "EN")?.templateId).toBe("en");
+    expect(match(index, w("tack för idag."))?.templateId).toBe("se");
+  });
+});

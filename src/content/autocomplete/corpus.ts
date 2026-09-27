@@ -25,6 +25,12 @@ export interface CorpusProvider {
   getEnabled(): Promise<boolean>;
   /** Subscribes to flag changes. Returns an unsubscribe function. */
   onEnabledChange(callback: (enabled: boolean) => void): () => void;
+  /**
+   * False once the source can no longer deliver anything new, so whatever the
+   * caller already holds is frozen and should be dropped. Called on hot paths
+   * (every keydown), so it has to stay a property read, never a storage call.
+   */
+  isAlive(): boolean;
 }
 
 const noop = () => {};
@@ -78,6 +84,22 @@ function stringsOnly(value: unknown): string[] {
   return value.filter((entry): entry is string => typeof entry === "string");
 }
 
+/**
+ * True while this script still belongs to a running extension. When the
+ * extension is reloaded or updated, a content script already in a tab is not
+ * unloaded - it is orphaned: its DOM listeners keep firing, but storage calls
+ * reject, onChanged stops dispatching, and `chrome.runtime.id` goes undefined.
+ * That last one is the cheap, synchronous tell. Reading it can itself throw in
+ * some orphaned states, which counts as dead too.
+ */
+function hasExtensionContext(): boolean {
+  try {
+    return typeof chrome !== "undefined" && !!chrome?.runtime?.id;
+  } catch {
+    return false;
+  }
+}
+
 function subscribe(key: string, callback: (value: unknown) => void): () => void {
   const event = changeEvent();
   if (!event) return noop;
@@ -96,6 +118,10 @@ function subscribe(key: string, callback: (value: unknown) => void): () => void 
 
 /** Reads the corpus the side panel mirrors into chrome.storage.local. */
 export function storageProvider(): CorpusProvider {
+  // Only a provider that started inside an extension can die. Evaluated as a
+  // plain page script there was never a context to lose, and a page in Chrome
+  // has a `chrome` global without a runtime id - that must not read as dead.
+  const startedInExtension = hasExtensionContext();
   return {
     async getMirror() {
       const area = localArea();
@@ -141,6 +167,10 @@ export function storageProvider(): CorpusProvider {
         callback(typeof value === "boolean" ? value : true);
       });
     },
+
+    isAlive() {
+      return !startedInExtension || hasExtensionContext();
+    },
   };
 }
 
@@ -151,6 +181,7 @@ export function staticProvider(mirror: ChatTemplateMirror): CorpusProvider {
     onMirrorChange: () => noop,
     getEnabled: async () => true,
     onEnabledChange: () => noop,
+    isAlive: () => true,
   };
 }
 

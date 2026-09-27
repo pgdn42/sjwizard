@@ -16,6 +16,15 @@ import { destroyGhost, hideGhost, isGhostVisible, showGhost } from "./ghost";
 import { insertTextAtCaret } from "./insert";
 import { buildIndex, match, nextSegment } from "./matcher";
 import type { CorpusIndex, Lang } from "./types";
+// The capture's queue reader, so both features agree on which language a chat
+// is in. It lives under src/content like this file, so the content script still
+// bundles into one self-contained classic script.
+import {
+  deriveLang,
+  INTERACTION_SPACE,
+  readInteractionQueue,
+} from "../capture/parser";
+import type { ChatLang } from "../capture/types";
 
 /** Logs which element was attached to. Turned on to learn CXone's real DOM. */
 const DEBUG = false;
@@ -37,6 +46,17 @@ const NEWLINE_GLYPH = "⏎ ";
  * thing about a trigger the agent has to be able to see before pressing Tab.
  */
 const TRIGGER_ARROW = " → ";
+
+/**
+ * How long a reading of the chat's language is trusted when it did not come
+ * from the transcript panel itself - a guess from the rail, or no answer at
+ * all. Those can go stale without the panel changing, so they are read again,
+ * but no more often than this while the agent types.
+ */
+const LANG_RECHECK_MS = 1000;
+
+/** The capture's language code as the matcher spells it. */
+const LANG_OF: Readonly<Record<ChatLang, Lang>> = { en: "EN", se: "SE" };
 
 /**
  * A suggestion as one line of ghost text: every newline drawn as a glyph.
@@ -94,6 +114,15 @@ export function initAutocomplete(provider: CorpusProvider): () => void {
   let chainTimer = 0;
   let mutationTimer = 0;
   let torn = false;
+  /** The chat's language as last read, and what that reading rests on. */
+  let langReading: {
+    value: Lang | undefined;
+    /** The transcript panel on screen when it was read, or null for none. */
+    panel: Element | null;
+    /** Read from that panel itself, so it holds for as long as the panel does. */
+    settled: boolean;
+    at: number;
+  } | null = null;
 
   // --- helpers -------------------------------------------------------------
 
@@ -187,12 +216,36 @@ export function initAutocomplete(provider: CorpusProvider): () => void {
   const qualifies = (el: HTMLElement): boolean =>
     isEditable(el) && isVisible(el) && (hasHint(el) || isLargestEditable(el));
 
+  /** The element that really has focus, looking through open shadow roots:
+   *  document.activeElement stops at the host of whatever holds it. */
+  const focusedElement = (): Element | null => {
+    let active = document.activeElement;
+    while (active?.shadowRoot?.activeElement) {
+      active = active.shadowRoot.activeElement;
+    }
+    return active;
+  };
+
+  /**
+   * Attaches to the composer if it already has focus. focusin is the normal
+   * way in, but it only fires on a change: a composer the agent was already in
+   * when this script booted - or when the toggle came back on - never sends
+   * one, and without this the ghost stays off until they click away and back.
+   */
+  const attachFocused = (): void => {
+    if (!enabled) return;
+    const active = focusedElement();
+    if (active instanceof HTMLElement && qualifies(active)) attach(active);
+  };
+
   const attach = (el: HTMLElement): void => {
     if (attached === el) return;
     detach();
     attached = el;
     lastText = readText(el);
     suppressed = false;
+    // A new composer is usually a new contact; its language is read afresh.
+    langReading = null;
     el.addEventListener("input", onInput);
     el.addEventListener("compositionstart", onCompositionStart);
     el.addEventListener("compositionend", onCompositionEnd);
@@ -225,6 +278,49 @@ export function initAutocomplete(provider: CorpusProvider): () => void {
   const caretInView = (el: HTMLElement, context: CaretContext): boolean => {
     const rect = el.getBoundingClientRect();
     return context.y + context.height > rect.top - 2 && context.y < rect.bottom + 2;
+  };
+
+  /**
+   * The language of the conversation on screen, which the matcher uses to
+   * settle a tie between the two sides of a template - or undefined when the
+   * page does not say, which prefers neither and leaves SE first.
+   *
+   * Asked on every suggestion, so it is cached. Finding the transcript panel is
+   * one id lookup, but reading the queue out of it walks every aria-label in
+   * the conversation, and the rail fallback walks the rail too - more than a
+   * keystroke should pay for. A queue read from the panel belongs to that
+   * panel, and the workspace mounts a new one on an interaction switch, so the
+   * reading is kept until the panel on screen is a different element. Anything
+   * weaker - a guess from the rail, or no answer yet, since the panel can
+   * render its queue after the composer - is read again after LANG_RECHECK_MS.
+   *
+   * A failed read is an unknown language, never a lost ghost: the preference
+   * only breaks ties, and the agent can still be offered everything else.
+   */
+  const chatLang = (): Lang | undefined => {
+    try {
+      const panel = document.querySelector(INTERACTION_SPACE);
+      const now = Date.now();
+      if (
+        langReading &&
+        langReading.panel === panel &&
+        (langReading.settled || now - langReading.at < LANG_RECHECK_MS)
+      ) {
+        return langReading.value;
+      }
+      const reading = readInteractionQueue(document, panel);
+      const code = deriveLang(reading.queue);
+      langReading = {
+        value: code ? LANG_OF[code] : undefined,
+        panel,
+        settled: reading.source === "panel",
+        at: now,
+      };
+      return langReading.value;
+    } catch (error) {
+      if (DEBUG) console.debug("[sjw-ac] chat language read failed:", error);
+      return undefined;
+    }
   };
 
   const paint = (context: CaretContext): void => {
@@ -282,7 +378,9 @@ export function initAutocomplete(provider: CorpusProvider): () => void {
       return;
     }
     // The matcher enforces the minimum window length and returns null below it.
-    const hit = match(index, context.windows);
+    // Only the first offer is steered by the chat's language: whatever is
+    // chained after it stays in the language of the template it came from.
+    const hit = match(index, context.windows, chatLang());
     if (!hit) {
       idle();
       return;
@@ -402,7 +500,32 @@ export function initAutocomplete(provider: CorpusProvider): () => void {
 
   // --- listeners -----------------------------------------------------------
 
+  /**
+   * False once the extension behind this script has been reloaded or updated.
+   * The script is not unloaded then: it keeps running with the corpus it last
+   * saw, and no update will ever reach it again, so it would go on offering
+   * templates that were edited or deleted since. Checked where the agent
+   * actually starts using it - focus, keys, input - and on the first dead
+   * reading the controller takes itself down for good. A reload of the tab
+   * injects a fresh copy that takes over.
+   */
+  const alive = (): boolean => {
+    if (torn) return false;
+    let live: boolean;
+    try {
+      live = provider.isAlive();
+    } catch {
+      live = false;
+    }
+    if (!live) {
+      if (DEBUG) console.debug("[sjw-ac] extension context gone; stopping");
+      teardown();
+    }
+    return live;
+  };
+
   const onFocusIn = guard((event: Event) => {
+    if (!alive()) return;
     const target = event.target;
     if (!(target instanceof HTMLElement)) return;
     if (!enabled) return;
@@ -430,6 +553,7 @@ export function initAutocomplete(provider: CorpusProvider): () => void {
   };
 
   const onInput = guard(() => {
+    if (!alive()) return;
     if (!enabled || !attached || accepting) return;
     // An input event that changed no text is the editor echoing its own update
     // - right after an accepted completion, typically. A chained suggestion is
@@ -453,6 +577,9 @@ export function initAutocomplete(provider: CorpusProvider): () => void {
   // handlers - but only while there is a ghost to act on. Every other key, and
   // every key when nothing is showing, passes through untouched.
   const onKeyDown = guard((event: KeyboardEvent) => {
+    // Before the early return, so an orphan is caught on the agent's next
+    // keystroke even while no ghost is showing.
+    if (!alive()) return;
     if (!enabled || !isGhostVisible() || !pending) return;
     if (event.isComposing || event.keyCode === 229) return;
 
@@ -560,8 +687,7 @@ export function initAutocomplete(provider: CorpusProvider): () => void {
     }
     // Re-enabled while the composer is still focused: pick it back up now
     // rather than waiting for a focus change that may never come.
-    const active = document.activeElement;
-    if (active instanceof HTMLElement && qualifies(active)) attach(active);
+    attachFocused();
   };
 
   const unsubscribeMirror = provider.onMirrorChange((mirror) => {
@@ -595,6 +721,14 @@ export function initAutocomplete(provider: CorpusProvider): () => void {
     } catch (error) {
       if (DEBUG) console.debug("[sjw-ac] setting load failed:", error);
     }
+    // Unconditionally, not through setEnabled: `enabled` starts true, so in the
+    // normal case the call above changes nothing and returns before looking at
+    // focus. A composer focused before boot would otherwise be ignored.
+    try {
+      if (!torn) attachFocused();
+    } catch (error) {
+      if (DEBUG) console.debug("[sjw-ac] initial attach failed:", error);
+    }
   })();
 
   // --- wiring --------------------------------------------------------------
@@ -610,10 +744,24 @@ export function initAutocomplete(provider: CorpusProvider): () => void {
     observer.observe(document.body, { childList: true, subtree: true });
   }
 
-  return () => {
+  /**
+   * Idempotent, and never throws: besides the caller's own teardown it runs
+   * from inside a listener when the extension context dies, and by then the
+   * chrome.* half of the unsubscribes may throw on the way out.
+   */
+  function teardown(): void {
+    if (torn) return;
     torn = true;
-    unsubscribeMirror();
-    unsubscribeEnabled();
+    try {
+      unsubscribeMirror();
+    } catch {
+      // The orphaned case: the binding is already gone.
+    }
+    try {
+      unsubscribeEnabled();
+    } catch {
+      // As above.
+    }
     observer.disconnect();
     if (mutationTimer) clearTimeout(mutationTimer);
     if (chainTimer) clearTimeout(chainTimer);
@@ -627,5 +775,7 @@ export function initAutocomplete(provider: CorpusProvider): () => void {
     document.removeEventListener("visibilitychange", onVisibilityChange);
     detach();
     destroyGhost();
-  };
+  }
+
+  return teardown;
 }

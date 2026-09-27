@@ -1,8 +1,8 @@
-import { describe, expect, it } from "vitest";
-import { asMirror } from "./corpus";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { SAMPLE_MIRROR, asMirror, staticProvider, storageProvider } from "./corpus";
 
-// Only the shape guard is covered here. The chrome.storage halves around it
-// need the extension APIs and are exercised in the browser instead.
+// The shape guard, and the liveness check. The chrome.storage reads around
+// them need the extension APIs and are exercised in the browser instead.
 
 /** A template as the panel wrote it before the v2 metadata existed. */
 const preV2 = {
@@ -95,5 +95,52 @@ describe("asMirror", () => {
       updatedAt: "",
       templates: [],
     });
+  });
+});
+
+// autocomplete-lang-8: an extension reload leaves the content script running in
+// the open tab with no way to hear about a new corpus. isAlive() is how the
+// controller learns it is holding a dead one.
+describe("storageProvider().isAlive", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("turns false once the extension is reloaded under the tab", () => {
+    const runtime: { id?: string } = { id: "ext-v1" };
+    vi.stubGlobal("chrome", { runtime });
+    const provider = storageProvider();
+    expect(provider.isAlive()).toBe(true);
+
+    runtime.id = undefined;
+
+    expect(provider.isAlive()).toBe(false);
+  });
+
+  it("reads a runtime that throws on access as dead, not as an error", () => {
+    const runtime = { id: "ext-v1" as string | undefined };
+    const chromeStub = { runtime };
+    vi.stubGlobal("chrome", chromeStub);
+    const provider = storageProvider();
+    Object.defineProperty(chromeStub, "runtime", {
+      get() {
+        throw new Error("Extension context invalidated.");
+      },
+    });
+
+    expect(() => provider.isAlive()).not.toThrow();
+    expect(provider.isAlive()).toBe(false);
+  });
+
+  it("stays alive where there never was an extension to lose", () => {
+    // A plain page in Chrome: a `chrome` global, but no runtime id.
+    vi.stubGlobal("chrome", {});
+    expect(storageProvider().isAlive()).toBe(true);
+    vi.stubGlobal("chrome", undefined);
+    expect(storageProvider().isAlive()).toBe(true);
+  });
+
+  it("is always alive for a fixed corpus", () => {
+    expect(staticProvider(SAMPLE_MIRROR).isAlive()).toBe(true);
   });
 });
