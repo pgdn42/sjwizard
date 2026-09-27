@@ -319,6 +319,184 @@ describe("ingestBatch", () => {
     expect(conversationOf(area).lang).toBe("en");
   });
 
+  // promotion-5 / promotion-3: the first queue read used to be final, so a
+  // rail that had not caught up with an interaction switch filed the chat
+  // under the previous one's language for good.
+  it("lets a queue read from the interaction's own panel correct a rail guess", async () => {
+    const area = fakeArea();
+    const store = createHistoryStore(area);
+
+    await store.ingestBatch(ctx({ queue: "SJ_CI_SE_App" }), [row({ text: "one" })]);
+    expect(conversationOf(area)).toMatchObject({ queue: "SJ_CI_SE_App", lang: "se" });
+
+    await store.ingestBatch(
+      ctx({ queue: QUEUE, queueSource: "panel", captureNow: NOW + 1000 }),
+      [row({ text: "two" })]
+    );
+    expect(conversationOf(area)).toMatchObject({
+      queue: QUEUE,
+      queueSource: "panel",
+      lang: "en",
+    });
+  });
+
+  it("treats a panel read as final: neither the rail nor another panel read rewrites it", async () => {
+    const area = fakeArea();
+    const store = createHistoryStore(area);
+
+    await store.ingestBatch(ctx({ queueSource: "panel" }), [row({ text: "one" })]);
+    await store.ingestBatch(
+      ctx({ queue: "SJ_CI_SE_App", queueSource: "rail", captureNow: NOW + 1000 }),
+      [row({ text: "two" })]
+    );
+    await store.ingestBatch(
+      ctx({ queue: "SJ_CI_SE_App", queueSource: "panel", captureNow: NOW + 2000 }),
+      [row({ text: "three" })]
+    );
+    await store.ingestBatch(
+      ctx({ queue: "", queueSource: "panel", captureNow: NOW + 3000 }),
+      [row({ text: "four" })]
+    );
+    expect(conversationOf(area)).toMatchObject({
+      queue: QUEUE,
+      queueSource: "panel",
+      lang: "en",
+    });
+  });
+
+  it("fills a blank queue from the panel the same as from the rail", async () => {
+    const area = fakeArea();
+    const store = createHistoryStore(area);
+
+    // Two webchats in the rail and no card marked: the rail cannot say.
+    await store.ingestBatch(ctx({ queue: "" }), [row({ text: "one" })]);
+    expect(conversationOf(area).lang).toBeUndefined();
+
+    await store.ingestBatch(
+      ctx({ queue: QUEUE, queueSource: "panel", captureNow: NOW + 1000 }),
+      [row({ text: "two" })]
+    );
+    expect(conversationOf(area)).toMatchObject({ queue: QUEUE, lang: "en" });
+  });
+
+  it("corrects a conversation stored before the queue's source was tracked", async () => {
+    const legacy: ChatHistoryStore = {
+      version: 1,
+      conversations: {
+        [CONTACT]: {
+          contactNo: CONTACT,
+          queue: "SJ_CI_SE_App",
+          lang: "se",
+          firstSeenAt: NOW,
+          lastSeenAt: NOW,
+          messages: [],
+        },
+      },
+    };
+    const area = fakeArea(legacy);
+
+    await createHistoryStore(area).ingestBatch(
+      ctx({ queueSource: "panel", captureNow: NOW + 1000 }),
+      [row({ text: "one" })]
+    );
+    expect(conversationOf(area)).toMatchObject({ queue: QUEUE, lang: "en" });
+  });
+
+  it("drops the language when a correction names a queue that has none", async () => {
+    const area = fakeArea();
+    const store = createHistoryStore(area);
+
+    await store.ingestBatch(ctx(), [row({ text: "one" })]);
+    await store.ingestBatch(
+      ctx({ queue: "SJ_CI_Kundtjanst", queueSource: "panel", captureNow: NOW + 1000 }),
+      [row({ text: "two" })]
+    );
+    expect(conversationOf(area).queue).toBe("SJ_CI_Kundtjanst");
+    expect(conversationOf(area).lang).toBeUndefined();
+  });
+
+  // promotion-9: the header can render a beat after the rows. The transcript
+  // used to be filed once under its synthetic key and again under the number,
+  // so every line in it counted twice towards the template suggestions.
+  it("folds a transcript filed before its contact number rendered into the real conversation", async () => {
+    const area = fakeArea();
+    const store = createHistoryStore(area);
+    const transcript = [
+      row({ text: "__Begin Livechat Conversation__", rawTsLabel: "07/26/26 8:42 AM" }),
+      // Its delivered check had not rendered on the first pass.
+      row({ text: "Ett ögonblick, jag kollar.", rawTsLabel: "07/26/26 8:43 AM" }),
+      row({ text: "ok", rawTsLabel: "07/26/26 8:44 AM" }),
+    ];
+    const withCheck = transcript.map((each, i) =>
+      i === 1 ? { ...each, direction: "agent" as const, senderName: "Kim" } : each
+    );
+
+    await store.ingestBatch(ctx({ contactNo: null, queue: "" }), transcript);
+    await store.ingestBatch(ctx({ contactNo: null, queue: "", captureNow: NOW + 500 }), [
+      ...withCheck,
+      row({ text: "only seen before the header", rawTsLabel: "07/26/26 8:45 AM" }),
+    ]);
+    await store.ingestBatch(ctx({ captureNow: NOW + 1000 }), [
+      ...transcript,
+      row({ text: "after the header", rawTsLabel: "07/26/26 8:46 AM" }),
+    ]);
+
+    expect(Object.keys(conversationsOf(area))).toEqual([CONTACT]);
+    const conversation = conversationOf(area);
+    expect(textsOf(area).sort()).toEqual(
+      [
+        "__Begin Livechat Conversation__",
+        "Ett ögonblick, jag kollar.",
+        "ok",
+        "only seen before the header",
+        "after the header",
+      ].sort()
+    );
+    // Re-keyed to the real number, so a replay under it dedups against them.
+    const ids = conversation.messages.map((message) => message.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(
+      conversation.messages.find((m) => m.text === "Ett ögonblick, jag kollar.")?.direction
+    ).toBe("agent");
+    expect(conversation.firstSeenAt).toBe(NOW);
+    expect(conversation.lastSeenAt).toBe(NOW + 1000);
+    expect(conversation.queue).toBe(QUEUE);
+
+    await store.ingestBatch(ctx({ captureNow: NOW + 2000 }), transcript);
+    expect(conversationOf(area).messages).toHaveLength(5);
+  });
+
+  it("keeps the queue the synthetic entry learned when the real one has none", async () => {
+    const area = fakeArea();
+    const store = createHistoryStore(area);
+    const opening = row({ text: "__Begin Livechat Conversation__", rawTsLabel: "07/26/26 8:42 AM" });
+
+    await store.ingestBatch(ctx({ contactNo: null, queueSource: "panel" }), [opening]);
+    await store.ingestBatch(
+      ctx({ queue: "SJ_CI_SE_App", queueSource: "rail", captureNow: NOW + 1000 }),
+      [opening]
+    );
+
+    expect(conversationOf(area)).toMatchObject({
+      queue: QUEUE,
+      queueSource: "panel",
+      lang: "en",
+    });
+  });
+
+  it("leaves a synthetic conversation alone when the transcript starts elsewhere", async () => {
+    const area = fakeArea();
+    const store = createHistoryStore(area);
+    const other = row({ text: "someone else's chat", rawTsLabel: "07/26/26 7:00 AM" });
+    const key = "synthetic:" + hash("07/26/26 7:00 AM someone else's chat");
+
+    await store.ingestBatch(ctx({ contactNo: null }), [other]);
+    await store.ingestBatch(ctx({ captureNow: NOW + 1000 }), [row({ text: "mine" })]);
+
+    expect(Object.keys(conversationsOf(area)).sort()).toEqual([CONTACT, key].sort());
+    expect(textsOf(area, key)).toEqual(["someone else's chat"]);
+  });
+
   it("drops conversations past the retention window as it writes", async () => {
     const area = fakeArea();
     const store = createHistoryStore(area);

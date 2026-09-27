@@ -21,6 +21,7 @@ import type {
   ChatHistoryMessage,
   ChatHistoryStore,
   ParsedRow,
+  QueueSource,
 } from "./types";
 import { deriveLang } from "./parser";
 import { hash } from "./hash";
@@ -54,8 +55,14 @@ export interface HistoryArea {
 export interface CaptureContext {
   /** Digits, no "#", or null when the page had not rendered it yet. */
   contactNo: string | null;
-  /** Raw queue name, or "" when it could not be read off the rail. */
+  /** Raw queue name, or "" when the page did not say. */
   queue: string;
+  /**
+   * Where `queue` was read. Left out means "rail", the weaker source: a queue
+   * read from the interaction's own panel may correct one inferred from the
+   * rail, never the other way round.
+   */
+  queueSource?: QueueSource;
   /** Epoch ms - the one clock reading a whole batch is settled against. */
   captureNow: number;
 }
@@ -114,10 +121,13 @@ async function ingest(
   if (!store) return;
 
   const conversation =
-    store.conversations[contactNo] ?? openConversation(contactNo, ctx);
+    store.conversations[contactNo] ?? openConversation(contactNo, ctx.captureNow);
   store.conversations[contactNo] = conversation;
-  upgradeQueue(conversation, ctx.queue);
   conversation.lastSeenAt = ctx.captureNow;
+  // Before this batch's own queue and rows, so whatever the earlier sighting
+  // knew is folded in first and this batch's reading is judged against it.
+  if (ctx.contactNo !== null) adoptSynthetic(store, conversation, rows[0]);
+  upgradeQueue(conversation, ctx.queue, ctx.queueSource ?? "rail");
   appendRows(conversation, contactNo, rows, ctx.captureNow);
 
   // Inside the same read-modify-write, so the sweep costs nothing of its own
@@ -143,8 +153,58 @@ async function sweep(area: HistoryArea, now: number): Promise<void> {
  * enough to read in a log.
  */
 function contactKey(contactNo: string | null, first: ParsedRow): string {
-  if (contactNo !== null) return contactNo;
+  return contactNo ?? syntheticKey(first);
+}
+
+function syntheticKey(first: ParsedRow): string {
   return SYNTHETIC_PREFIX + hash((first.rawTsLabel ?? "") + " " + first.text);
+}
+
+/**
+ * Folds in the conversation this same transcript was filed under before its
+ * contact number rendered, and deletes it.
+ *
+ * The header can render a beat after the rows, and the observer replays every
+ * row on every cycle - so the first cycle that can read the number files the
+ * whole transcript again under it. Left alone, the chat would sit in the store
+ * twice, and every line in it would count twice towards the lines the history
+ * page offers to turn into templates. The synthetic key is recomputed from this
+ * batch's first row the way `contactKey` would have made it, which finds the
+ * earlier entry as long as the top of the transcript is the same one.
+ *
+ * Messages are re-keyed to the real number, so the batch's own rows then dedup
+ * against them; a message both copies hold keeps the direction upgrade. The
+ * earliest sighting and the latest both survive, and the earlier entry's queue
+ * is offered under the same rules as any other reading of it.
+ */
+function adoptSynthetic(
+  store: ChatHistoryStore,
+  conversation: ChatHistoryConversation,
+  first: ParsedRow
+): void {
+  const key = syntheticKey(first);
+  const earlier = store.conversations[key];
+  if (!earlier || earlier === conversation) return;
+  delete store.conversations[key];
+
+  conversation.firstSeenAt = Math.min(conversation.firstSeenAt, earlier.firstSeenAt);
+  conversation.lastSeenAt = Math.max(conversation.lastSeenAt, earlier.lastSeenAt);
+  upgradeQueue(conversation, earlier.queue, earlier.queueSource ?? "rail");
+
+  const byId = new Map(conversation.messages.map((message) => [message.id, message]));
+  for (const message of earlier.messages) {
+    const id = messageId(conversation.contactNo, message);
+    const stored = byId.get(id);
+    if (stored) {
+      if (stored.direction === "customer" && message.direction === "agent") {
+        stored.direction = "agent";
+      }
+      continue;
+    }
+    const moved: ChatHistoryMessage = { ...message, id };
+    conversation.messages.push(moved);
+    byId.set(id, moved);
+  }
 }
 
 /**
@@ -154,37 +214,55 @@ function contactKey(contactNo: string | null, first: ParsedRow): string {
  * which is the right call for the handful of system markers that render
  * without one.
  */
-function messageId(contactNo: string, row: ParsedRow): string {
+function messageId(
+  contactNo: string,
+  row: Pick<ParsedRow, "rawTsLabel" | "text">
+): string {
   return hash(contactNo + " " + (row.rawTsLabel ?? "") + " " + row.text);
 }
 
+/** A conversation with nothing known about it yet. Its queue comes after. */
 function openConversation(
   contactNo: string,
-  ctx: CaptureContext
+  captureNow: number
 ): ChatHistoryConversation {
-  const conversation: ChatHistoryConversation = {
+  return {
     contactNo,
-    queue: ctx.queue,
-    firstSeenAt: ctx.captureNow,
-    lastSeenAt: ctx.captureNow,
+    queue: "",
+    firstSeenAt: captureNow,
+    lastSeenAt: captureNow,
     messages: [],
   };
-  const lang = deriveLang(ctx.queue);
-  if (lang) conversation.lang = lang;
-  return conversation;
 }
 
 /**
- * The rail is not always readable when the first rows arrive, so a conversation
- * can open with no queue and learn it later. Only ever fills a blank in: a
- * queue that was read once is never rewritten, because the alternative is a
- * conversation changing language halfway through on a misread card.
+ * The queue is not always readable when the first rows arrive, so a
+ * conversation can open with no queue and learn it later.
+ *
+ * A blank is never written over a queue, and a queue read from the rail never
+ * replaces one already known: the rail can only guess which card is the one on
+ * screen, and letting two guesses fight would have a conversation change
+ * language halfway through on a misread card. The one rewrite allowed is a read
+ * from the interaction's own panel replacing a rail-derived one - the panel
+ * cannot be describing some other conversation, and the rail can, while it
+ * catches up with an interaction switch. A panel read is final.
  */
-function upgradeQueue(conversation: ChatHistoryConversation, queue: string): void {
-  if (conversation.queue !== "" || queue === "") return;
+function upgradeQueue(
+  conversation: ChatHistoryConversation,
+  queue: string,
+  source: QueueSource
+): void {
+  if (queue === "") return;
+  if (conversation.queue !== "") {
+    if (source !== "panel" || conversation.queueSource === "panel") return;
+  }
   conversation.queue = queue;
+  conversation.queueSource = source;
   const lang = deriveLang(queue);
   if (lang) conversation.lang = lang;
+  // A corrected queue that names no language takes the old one's with it,
+  // rather than leaving a language behind that no queue on record says.
+  else delete conversation.lang;
 }
 
 /**

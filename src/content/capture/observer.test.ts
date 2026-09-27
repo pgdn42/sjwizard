@@ -2,14 +2,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { startCapture } from "./observer";
 import type { CaptureContext, HistoryStore } from "./store";
-import type { ParsedRow } from "./types";
+import { createHistoryStore } from "./store";
+import type { ChatHistoryStore, ParsedRow } from "./types";
 import {
   AGENT_MULTILINE_ROW,
   CHAT_CARD,
   CUSTOMER_ROW,
+  EN_DISPOSITION_PANEL,
   HEADER,
+  SECOND_CHAT_CARD,
+  SELECTED_CHAT_CARD,
   SYSTEM_BEGIN_ROW,
   TRANSCRIPT_PANEL,
+  dispositionBlock,
 } from "./fixtures";
 
 // The real observer, driven by real mutations to the real workspace markup.
@@ -171,6 +176,7 @@ describe("startCapture", () => {
     expect(batches[0].ctx).toEqual({
       contactNo: CONTACT,
       queue: QUEUE,
+      queueSource: "rail",
       captureNow: NOW,
     });
     expect(batches[0].rows.map((row) => row.text)).toEqual([
@@ -367,5 +373,65 @@ describe("startCapture", () => {
     await settle();
 
     expect(batches).toHaveLength(1);
+  });
+});
+
+describe("startCapture, reading the queue", () => {
+  // promotion-3 / gap-3: with two webchats assigned and no card marked, the
+  // rail cannot say which one is on screen, and the queue used to come out "".
+  it("reads the queue from the interaction on screen with two webchats in the rail", () => {
+    const { store, batches } = fakeStore();
+    document.body.innerHTML = `
+      <div class="rail">${CHAT_CARD}${SECOND_CHAT_CARD}</div>
+      <div id="workspace">${EN_DISPOSITION_PANEL}</div>`;
+
+    start(store);
+
+    expect(batches[0].ctx).toMatchObject({
+      contactNo: CONTACT,
+      queue: QUEUE,
+      queueSource: "panel",
+    });
+  });
+
+  // promotion-5: a panel that mounts while the rail still marks the previous
+  // interaction's card used to be filed under that card's queue for good.
+  it("corrects a stale rail read once the interaction's own queue renders", async () => {
+    const cells: { [key: string]: unknown } = {};
+    const store = createHistoryStore({
+      get: async (key) => ({ [key]: structuredClone(cells[key]) }),
+      set: async (items) => {
+        Object.assign(cells, items);
+      },
+    });
+    const drain = async (): Promise<void> => {
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    };
+
+    // The rail still marks the Swedish chat the agent just left.
+    document.body.innerHTML = `
+      <div class="rail">${SELECTED_CHAT_CARD}${CHAT_CARD}</div>
+      <div id="workspace">${panelHtml("444444444444", customerRow("hello there"))}</div>`;
+    start(store);
+    await drain();
+
+    const stored = () =>
+      (cells["sjw:chatHistory"] as ChatHistoryStore).conversations["444444444444"];
+    expect(stored()).toMatchObject({ queue: "SJ_CI_SE_App", lang: "se" });
+
+    // The disposition block renders a beat later, inside the interaction.
+    query("#interaction-space").insertAdjacentHTML(
+      "beforeend",
+      dispositionBlock("SJ_CI_EN_App")
+    );
+    await settle();
+    vi.advanceTimersByTime(DEBOUNCE_MS);
+    await drain();
+
+    expect(stored()).toMatchObject({
+      queue: "SJ_CI_EN_App",
+      queueSource: "panel",
+      lang: "en",
+    });
   });
 });

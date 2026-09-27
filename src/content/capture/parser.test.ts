@@ -1,6 +1,15 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import { deriveLang, parseRow, parseTsLabel, readContactNo, readQueue } from "./parser";
+import {
+  deriveLang,
+  parseRow,
+  parseTsLabel,
+  readActiveQueueLang,
+  readContactNo,
+  readInteractionQueue,
+  readPanelQueue,
+  readQueue,
+} from "./parser";
 import {
   AGENT_MULTILINE_ROW,
   BACKGROUND_TAB,
@@ -11,6 +20,7 @@ import {
   DEEP_NESTED_AGENT_ROW,
   DEEP_NESTED_CUSTOMER_ROW,
   EMAIL_CARD,
+  EN_DISPOSITION_PANEL,
   EMPTY_TEXT_ROW,
   HEADER,
   IMPOSSIBLE_TS_ROW,
@@ -30,6 +40,7 @@ import {
   SYSTEM_HANDOFF_ROW,
   TOOLTIPLESS_ROW,
   TRANSCRIPT_PANEL,
+  dispositionBlock,
 } from "./fixtures";
 
 // Every case below runs on the real workspace markup in `fixtures.ts` - the
@@ -293,6 +304,110 @@ describe("readQueue", () => {
     // Its data-testid starts with `interaction-` as well.
     expect(readQueue(rootOf(TRANSCRIPT_PANEL))).toBe("");
     expect(readQueue(rootOf(TRANSCRIPT_PANEL, CHAT_CARD))).toBe("SJ_CI_EN_App");
+  });
+});
+
+/** The transcript panel inside a fragment, as the observer would hold it. */
+const panelIn = (root: Element): Element => {
+  const panel = root.querySelector("#interaction-space");
+  if (!panel) throw new Error("fixture rendered no transcript panel");
+  return panel;
+};
+
+describe("readPanelQueue", () => {
+  it("reads the queue off the disposition block inside the interaction", () => {
+    expect(readPanelQueue(panelIn(rootOf(EN_DISPOSITION_PANEL)))).toBe("SJ_CI_EN_App");
+  });
+
+  it("answers with nothing when the interaction has not rendered one", () => {
+    expect(readPanelQueue(panelIn(rootOf(TRANSCRIPT_PANEL)))).toBe("");
+  });
+
+  it("reads the workspace tab panel the transcript sits in, and nothing wider", () => {
+    const root = rootOf(
+      CHAT_CARD,
+      `<div id="elevated-tab-panel-709359278306" role="tabpanel">
+        ${dispositionBlock("SJ_CI_SE_App")}
+        ${TRANSCRIPT_PANEL}
+      </div>`
+    );
+    expect(readPanelQueue(panelIn(root))).toBe("SJ_CI_SE_App");
+    // Outside a tab panel, the rail card beside it is not the interaction's own.
+    expect(readPanelQueue(panelIn(rootOf(CHAT_CARD, TRANSCRIPT_PANEL)))).toBe("");
+  });
+
+  it("never reads a rail card, even one inside its scope", () => {
+    const panel = panelIn(
+      rootOf(TRANSCRIPT_PANEL.replace(HEADER, `${HEADER}\n${SECOND_CHAT_CARD}`))
+    );
+    expect(readPanelQueue(panel)).toBe("");
+  });
+
+  it("refuses to choose between two queues in the same interaction", () => {
+    const panel = panelIn(
+      rootOf(
+        EN_DISPOSITION_PANEL.replace(HEADER, `${HEADER}\n${dispositionBlock("SJ_CI_SE_App")}`)
+      )
+    );
+    expect(readPanelQueue(panel)).toBe("");
+  });
+
+  it("reads aria-labels only, never what somebody typed into the chat", () => {
+    const typed = CUSTOMER_ROW.replace("Can I speak to a person?", "SJ_CI_EN_App");
+    const panel = panelIn(rootOf(TRANSCRIPT_PANEL.replace(HEADER, `${HEADER}\n${typed}`)));
+    expect(readPanelQueue(panel)).toBe("");
+  });
+});
+
+describe("readInteractionQueue", () => {
+  // gap-3 / promotion-3: CXone was never seen to mark the rail card of the
+  // interaction on screen, so with two webchats assigned the rail says nothing
+  // and every conversation used to be filed with no queue and no language.
+  it("reads the viewed chat's queue with a second webchat in the rail and no card marked", () => {
+    const root = rootOf(CHAT_CARD, SECOND_CHAT_CARD, SELECTED_TAB, EN_DISPOSITION_PANEL);
+    expect(readInteractionQueue(root)).toEqual({ queue: "SJ_CI_EN_App", source: "panel" });
+    expect(deriveLang(readInteractionQueue(root).queue)).toBe("en");
+  });
+
+  it("believes the panel over a rail card marked for another interaction", () => {
+    const root = rootOf(CHAT_CARD, SELECTED_CHAT_CARD, EN_DISPOSITION_PANEL);
+    expect(readInteractionQueue(root)).toEqual({ queue: "SJ_CI_EN_App", source: "panel" });
+  });
+
+  it("reads the panel it is handed rather than looking one up", () => {
+    const detached = panelIn(rootOf(EN_DISPOSITION_PANEL));
+    const page = rootOf(CHAT_CARD, SECOND_CHAT_CARD);
+    expect(readInteractionQueue(page, detached).queue).toBe("SJ_CI_EN_App");
+  });
+
+  it("falls back to the rail when the panel does not say", () => {
+    expect(readInteractionQueue(rootOf(CHAT_CARD, SELECTED_CHAT_CARD, TRANSCRIPT_PANEL))).toEqual({
+      queue: "SJ_CI_SE_App",
+      source: "rail",
+    });
+    expect(readInteractionQueue(rootOf(CHAT_CARD, EMAIL_CARD, TRANSCRIPT_PANEL))).toEqual({
+      queue: "SJ_CI_EN_App",
+      source: "rail",
+    });
+    expect(readInteractionQueue(rootOf(CHAT_CARD, SECOND_CHAT_CARD, TRANSCRIPT_PANEL))).toEqual({
+      queue: "",
+      source: "rail",
+    });
+  });
+});
+
+describe("readActiveQueueLang", () => {
+  it("answers for the interaction on screen", () => {
+    expect(readActiveQueueLang(rootOf(CHAT_CARD, SECOND_CHAT_CARD, EN_DISPOSITION_PANEL))).toBe(
+      "en"
+    );
+    expect(readActiveQueueLang(rootOf(SECOND_CHAT_CARD, EMAIL_CARD, TRANSCRIPT_PANEL))).toBe("se");
+  });
+
+  it("says it does not know rather than guessing", () => {
+    expect(readActiveQueueLang(rootOf(CHAT_CARD, SECOND_CHAT_CARD, TRANSCRIPT_PANEL))).toBeUndefined();
+    expect(readActiveQueueLang(rootOf(EMAIL_CARD))).toBeUndefined();
+    expect(readActiveQueueLang(rootOf())).toBeUndefined();
   });
 });
 

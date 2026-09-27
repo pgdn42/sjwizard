@@ -13,7 +13,7 @@
 // real newlines in its text nodes, and textContent is the only one of the two
 // that reads them without asking the browser to lay the page out first.
 
-import type { ChatDirection, ChatLang, ParsedRow } from "./types";
+import type { ChatDirection, ChatLang, ParsedRow, QueueSource } from "./types";
 
 /** The block holding the sender name and the tag button. One per row. */
 const SENDER_BLOCK = ".placeIcontoRight";
@@ -282,14 +282,116 @@ const INBOUND_CHAT = "Inbound Chat";
 const QUEUE_NAME = /^[A-Za-z0-9]+(?:_[A-Za-z0-9]+)+$/;
 
 /**
- * The queue the conversation on screen came in on. An agent can have several
- * interactions assigned at once, so this either knows which card is the one
- * being viewed or it says nothing: a wrong queue would file a conversation
- * under the wrong language and mine templates from it in the wrong one.
+ * The transcript panel of the interaction on screen. The workspace unmounts it
+ * on an interaction switch and mounts the next one's in its place.
+ */
+export const INTERACTION_SPACE = "#interaction-space";
+
+/**
+ * The workspace tab panel an interaction renders into. The tab that controls it
+ * is `elevated-tab-<n>`; this is its `aria-controls` target.
+ */
+const TAB_PANEL = `[role="tabpanel"][id^="${TAB_ID_PREFIX}panel-"]`;
+
+/**
+ * SJ's own queue names. Narrower than QUEUE_NAME on purpose: inside the panel
+ * the search runs over a whole interaction rather than one small card, and the
+ * prefix is what keeps any other underscore-joined label the workspace might
+ * render there from being read as a queue.
+ */
+const SJ_QUEUE_NAME = /^SJ_[A-Za-z0-9]+(?:_[A-Za-z0-9]+)+$/;
+
+/** What a queue read came to, and where on the page it was found. */
+export interface QueueReading {
+  /** Raw queue name, or "" when nothing on the page would say. */
+  queue: string;
+  source: QueueSource;
+}
+
+/**
+ * The queue of the interaction on screen, read from the interaction itself
+ * when it says, and from the rail when it does not.
+ *
+ * The panel comes first because it cannot belong to any other conversation:
+ * the rail can only be tied to the transcript by a selection marker CXone has
+ * never been seen to put on a card, or by there being a single webchat. With
+ * two chats assigned the rail says nothing, and while it catches up with an
+ * interaction switch it can say the wrong thing.
+ *
+ * `panel` is the transcript being captured when the caller already holds it -
+ * the observer does, and it may be one that has just been taken off the page.
+ * Left out, the one on screen is looked up in `root`.
+ */
+export function readInteractionQueue(
+  root: ParentNode,
+  panel: Element | null = root.querySelector(INTERACTION_SPACE)
+): QueueReading {
+  const fromPanel = panel ? readPanelQueue(panel) : "";
+  if (fromPanel) return { queue: fromPanel, source: "panel" };
+  return { queue: readQueue(root), source: "rail" };
+}
+
+/**
+ * The language of the interaction on screen, for callers outside the capture -
+ * the autocomplete, choosing which side of a template to offer. Undefined when
+ * the page does not say, which the caller has to treat as "unknown" rather
+ * than as either language.
+ */
+export function readActiveQueueLang(root: ParentNode): ChatLang | undefined {
+  return deriveLang(readInteractionQueue(root).queue);
+}
+
+/**
+ * The queue name as the interaction's own subtree renders it. The disposition
+ * block repeats the queue as an aria-label, the same way the rail card does -
+ * which element holds it has no testid and only build hashes for classes, so
+ * it is found by its shape, by searching the panel rather than by where in it
+ * the block sits.
+ *
+ * The transcript panel is searched first, then the workspace tab panel it sits
+ * in, if it sits in one: the disposition block belongs to the interaction but
+ * is not certain to render inside the transcript itself.
+ *
+ * Two rules keep this from answering for a conversation it cannot see. A label
+ * inside a rail card is never read, in case the scope is wide enough to take
+ * the rail in. And two different queue names in the same scope is a question
+ * this cannot answer - a transfer picker, say - so it answers "" rather than
+ * picking one. Only aria-labels are read: the transcript's text is whatever the
+ * customer typed.
+ */
+export function readPanelQueue(panel: Element): string {
+  const own = queueIn(panel);
+  if (own) return own;
+  const tabPanel = panel.parentElement?.closest(TAB_PANEL) ?? null;
+  return tabPanel ? queueIn(tabPanel) : "";
+}
+
+/** The one SJ queue named by an aria-label in `scope`, outside any rail card. */
+function queueIn(scope: Element): string {
+  const found = new Set<string>();
+  for (const el of Array.from(scope.querySelectorAll("[aria-label]"))) {
+    if (el.closest(CONTACT_CARD)) continue;
+    const label = (el.getAttribute("aria-label") ?? "").trim();
+    if (SJ_QUEUE_NAME.test(label)) found.add(label);
+  }
+  return found.size === 1 ? [...found][0] : "";
+}
+
+/**
+ * The queue the rail says the conversation on screen came in on - the
+ * fallback for a panel that has not rendered its own (`readInteractionQueue`
+ * tries that first). An agent can have several interactions assigned at once,
+ * so this either knows which card is the one being viewed or it says nothing:
+ * a wrong queue would file a conversation under the wrong language and mine
+ * templates from it in the wrong one.
  *
  * The card marked by the workspace is believed first. Failing that, a single
  * webchat in the rail can only be this one. Two webchats and no marking is a
  * question this cannot answer, and it does not guess.
+ *
+ * The marker is read because the workspace may set it, not because it has been
+ * seen to: the one real capture of the rail has no marker on the card being
+ * viewed, and SELECTED_CHAT_CARD in the fixtures is made up.
  */
 export function readQueue(root: ParentNode): string {
   const cards = interactionCards(root);

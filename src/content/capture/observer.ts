@@ -16,12 +16,17 @@
 // Read-only, like the parser: nothing here writes to the page, so nothing here
 // can make the workspace re-render and call itself back.
 
-import { parseRow, readContactNo, readQueue } from "./parser";
+import {
+  INTERACTION_SPACE,
+  parseRow,
+  readContactNo,
+  readInteractionQueue,
+} from "./parser";
 import type { CaptureContext, HistoryStore } from "./store";
 import type { ParsedRow } from "./types";
 
 /** The transcript panel. The workspace unmounts it on an interaction switch. */
-const PANEL = "#interaction-space";
+const PANEL = INTERACTION_SPACE;
 
 /** One per rendered row: the block holding the sender name and the tag button. */
 const SENDER_BLOCK = ".placeIcontoRight";
@@ -63,6 +68,12 @@ export function startCapture(store: HistoryStore): () => void {
     const root = panel;
     try {
       const rows = collectRows(root);
+      // The panel's own disposition block first, because it can only be this
+      // conversation's; the rail is the fallback, and it has to be read
+      // document-wide because it is not inside the transcript. `root` is
+      // passed in rather than looked up, so the flush on detach still reads
+      // the panel that is going away and not the one replacing it.
+      const queue = readInteractionQueue(document, root);
       const ctx: CaptureContext = {
         // Scoped to the transcript on screen on purpose. Several interactions
         // can be mounted at once, and a document-wide span scan would happily
@@ -70,11 +81,10 @@ export function startCapture(store: HistoryStore): () => void {
         // under it. A panel that has not rendered its header yet reads as null,
         // which the store has a synthetic key for.
         contactNo: readContactNo(root),
-        // The rail is not inside the transcript, so this one cannot be scoped
-        // the same way - and it does not need to be. `readQueue` is written for
-        // exactly this root: it believes the card the workspace marked, accepts
-        // a lone webchat, and answers "" rather than guessing between two.
-        queue: readQueue(document),
+        // Where it was read travels with it: the store lets a panel read
+        // correct a rail guess, and nothing else rewrite a queue it knows.
+        queue: queue.queue,
+        queueSource: queue.source,
         captureNow: Date.now(),
       };
       // Fire and forget, as the store's contract invites: it absorbs its own

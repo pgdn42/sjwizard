@@ -416,6 +416,17 @@ export const SELECTED_TAB = `<div class="MuiBox-root css-0" id="elevated-tab-pan
 export const BACKGROUND_TAB = `<button class="MuiButtonBase-root MuiTab-root MuiTab-textColorPrimary css-1q30vdx" tabindex="-1" type="button" role="tab" aria-selected="false" id="elevated-tab-111111111111" aria-controls="elevated-tab-panel-111111111111"></button>`;
 
 /**
+ * A queue name as the workspace renders it: the name as an aria-label on a box
+ * that also holds it as text. Verbatim from the rail card in the extract; the
+ * vault's DOM note records the interaction's disposition block repeating the
+ * queue the same way, as an aria-label.
+ */
+const queueTag = (queue: string) =>
+  `<div class="MuiBox-root css-1xhj18k">
+            <div class="MuiBox-root css-179ws4o" aria-label="${queue}" locale="en-US"><p class="MuiTypography-root MuiTypography-inherit css-1352336">${queue}</p></div>
+          </div>`;
+
+/**
  * A card in the left rail, one per assigned interaction. The queue name is on
  * the card twice - as an aria-label and as the text inside it - and the channel
  * icon's <title> is what says which kind of interaction it is.
@@ -434,13 +445,7 @@ const card = (
       <div class="MuiBox-root css-7l26r7">
         <div class="css-ofo63b">
           <div aria-label="Unknown" locale="en-US" class=""><p class="MuiTypography-root MuiTypography-inherit css-w5oodn">Unknown</p></div>
-          ${
-            queue
-              ? `<div class="MuiBox-root css-1xhj18k">
-            <div class="MuiBox-root css-179ws4o" aria-label="${queue}" locale="en-US"><p class="MuiTypography-root MuiTypography-inherit css-1352336">${queue}</p></div>
-          </div>`
-              : ""
-          }
+          ${queue ? queueTag(queue) : ""}
         </div>
       </div>
       <hr class="MuiDivider-root MuiDivider-fullWidth MuiDivider-vertical css-jphkvq" data-testid="card-divider">
@@ -482,7 +487,11 @@ export const SECOND_CHAT_CARD = card(
   "4 min"
 );
 
-/** The same second webchat, marked as the one on screen. */
+/**
+ * The same second webchat, marked as the one on screen. Made up: the one real
+ * capture of the rail has no marker on the card being viewed, so this only
+ * holds the parser to a marker CXone might ship, not to one it has.
+ */
 export const SELECTED_CHAT_CARD = card(
   "0c9d4a72-7e18-4b6f-8a01-5f3b2d9c4e77",
   "3",
@@ -514,3 +523,21 @@ export const TRANSCRIPT_PANEL = `<div class="MuiBox-root css-18vl464" data-testi
   ${HEADER}
   ${MESSAGE_LIST}
 </div>`;
+
+/**
+ * The interaction's disposition block, carrying its queue. Not in the extract,
+ * which trims it away: the vault's DOM note is the record that it exists and
+ * repeats the queue as an aria-label, and this is built to that description
+ * from the queue markup the extract does have. Where in the interaction the
+ * real one renders is not known - the reader searches rather than assuming.
+ */
+export const dispositionBlock = (queue: string) =>
+  `<div class="MuiBox-root css-0">
+  ${queueTag(queue)}
+</div>`;
+
+/** The transcript panel with an English disposition block rendered inside it. */
+export const EN_DISPOSITION_PANEL = TRANSCRIPT_PANEL.replace(
+  HEADER,
+  `${HEADER}\n  ${dispositionBlock("SJ_CI_EN_App")}`
+);
