@@ -10,7 +10,7 @@ import { CELLS, DECISIONS, MODULE_TITLES, fieldNamed, type Cell } from "./fields
 import { Icon } from "./icons";
 import { DEFAULT_THEME, THEMES, type Platform, type WelcomeProps } from "./ports";
 import { FilledText, SlimButton, ThemePicker } from "./setupParts";
-import { GOODBYE, GREETING, standardSettings } from "./standard";
+import { GREETING, LOOKING, standardSettings } from "./standard";
 import { useTypedNames } from "./typedNames";
 import "./welcome.css";
 
@@ -43,9 +43,9 @@ function NameDemo({ name, running }: { name: string; running: boolean }) {
             </p>
           </div>
           <div>
-            <span className="w-tag">{GOODBYE.labelSE}</span>
+            <span className="w-tag">{LOOKING.labelSE}</span>
             <p>
-              <FilledText text={GOODBYE.contentSE} ctx={ctx} blankGaps={running} />
+              <FilledText text={LOOKING.contentSE} ctx={ctx} blankGaps={running} />
             </p>
           </div>
         </div>

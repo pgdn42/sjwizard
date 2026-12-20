@@ -102,102 +102,42 @@ const texts = (labelSE: string, contentSE: string, labelEN: string, contentEN: s
 /** The first visit and the settings show these two with the name in place. */
 export const GREETING = texts(
   "Hälsning",
-  "Hej! Jag heter @Namn. Vad kan jag hjälpa dig med?",
+  "Hejsan du chattar med @Namn.\nHur kan jag hjälpa dig?",
   "Greeting",
-  "Hi! My name is @Namn. How can I help you?"
+  "Hi, you're chatting with @Namn.\nHow can I help you?"
 );
-export const GOODBYE = texts(
-  "Avslut",
-  "Tack för att du hörde av dig. Ha en fin dag! /@Namn",
-  "Goodbye",
-  "Thanks for getting in touch. Have a nice day! /@Namn"
+export const LOOKING = texts(
+  "Kikar på det",
+  "Hejsan du chattar med @Namn.\nEtt ögonblick så ska jag kika på det.",
+  "Taking a look",
+  "Hi, you're chatting with @Namn.\nOne moment, I'll take a look."
 );
 
 const CHAT: Texts[] = [
   GREETING,
   texts(
-    "Tar över chatten",
-    "Hej! Jag heter @Namn och tar över härifrån. Jag läser igenom chatten först, så det dröjer en liten stund.",
-    "Taking over",
-    "Hi! My name is @Namn and I'll take it from here. I'll read through the chat first, so it will be a moment."
-  ),
-  texts("Ett ögonblick", "Ett ögonblick, så kollar jag.", "One moment", "One moment, let me check."),
-  texts(
     "Bokningsnummer",
-    "Vad har du för bokningsnummer?",
+    "Hejsan du chattar med @Namn.\nHar du ett bokningsnummer jag kan titta på?",
     "Booking number",
-    "Could I have your booking number, please?"
+    "Hi, you're chatting with @Namn.\nDo you have a booking number I can look at?"
   ),
+  LOOKING,
+  texts("Ett ögonblick", "Ett ögonblick så ska jag kika på det.", "One moment", "One moment, I'll take a look."),
   texts(
-    "Berätta mer",
-    "Kan du berätta lite mer om vad som hände?",
-    "Tell me more",
-    "Could you tell me a bit more about what happened?"
+    "Avslut",
+    "Om det inte var något annat så får jag önska dig en fin dag!",
+    "Goodbye",
+    "If there's nothing else, I'd like to wish you a nice day!"
   ),
-  texts(
-    "Kollar fortfarande",
-    "Tack för att du väntar. Jag kollar fortfarande på det.",
-    "Still looking",
-    "Thanks for waiting. I'm still looking into it."
-  ),
-  texts(
-    "Beklagar",
-    "Vad tråkigt att det blev så. Jag ska se vad jag kan göra.",
-    "Sorry",
-    "I'm sorry to hear that. Let me see what I can do."
-  ),
-  texts(
-    "Något mer",
-    "Kan jag hjälpa dig med något mer?",
-    "Anything else",
-    "Is there anything else I can help you with?"
-  ),
-  GOODBYE,
+  texts("Inga problem", "Inga problem. Ha det fint!", "No problem", "No problem. Take care!"),
 ];
-
-const letter = (body: string) => `Hej!\n\n${body}\n\nHälsningar\n@Namn`;
-const letterEN = (body: string) => `Hi,\n\n${body}\n\nKind regards,\n@Namn`;
 
 const TEMPLATES: Texts[] = [
   texts(
-    "Mottaget",
-    letter("Tack för att du hörde av dig om tåg @Tågnummer den @Avgångsdatum. Jag tittar på ditt ärende nu."),
-    "Received",
-    letterEN("Thank you for contacting us about train @Tågnummer on @Avgångsdatum. I'm looking into your case now.")
-  ),
-  texts(
-    "Beklagar förseningen",
-    letter(
-      "Jag beklagar att tåg @Tågnummer från @Avgångsstation till @Ankomststation blev försenat. Jag förstår att det ställde till det för dig."
-    ),
-    "Sorry about the delay",
-    letterEN(
-      "I'm sorry that train @Tågnummer from @Avgångsstation to @Ankomststation was delayed. I understand that it caused you trouble."
-    )
-  ),
-  texts(
-    "Fler uppgifter",
-    letter("Jag behöver veta lite mer om din resa. Vad har du för bokningsnummer, och vad var det som hände?"),
-    "More details",
-    letterEN("I need to know a little more about your trip. What is your booking number, and what happened?")
-  ),
-  texts(
-    "Kvitto saknas",
-    letter("Jag hittar inget kvitto i ärende @MK-ärendenummer. Kan du skicka det till oss?"),
-    "Receipt missing",
-    letterEN("I can't find a receipt in case @MK-ärendenummer. Could you send it to us?")
-  ),
-  texts(
-    "Nytt bokningsnummer",
-    letter("Ditt nya bokningsnummer är @Nytt bokningsnummer. Trevlig resa!"),
-    "New booking number",
-    letterEN("Your new booking number is @Nytt bokningsnummer. Have a nice trip!")
-  ),
-  texts(
-    "Ärendenummer",
-    letter("Ditt ärendenummer är @Ärendenummer. Skriv gärna med det om du hör av dig igen."),
-    "Case number",
-    letterEN("Your case number is @Ärendenummer. Please include it if you contact us again.")
+    "Swishbetalning",
+    "Tack för din återkoppling.\nJag har nu gjort en Swishbetalning på @Ersättning kronor till det Swishkonto du tidigare angav. Pengarna bör synas inom 1-2 bankdagar.",
+    "Swish payment",
+    "Thank you for getting back to us.\nI have now made a Swish payment of @Ersättning kronor to the Swish account you gave us earlier. The money should show up within 1-2 banking days."
   ),
 ];
 

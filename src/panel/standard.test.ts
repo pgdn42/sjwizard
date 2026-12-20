@@ -103,8 +103,8 @@ describe("the standard settings", () => {
 
 describe("the standard templates", () => {
   it("are private, owned, named and written in both languages", () => {
-    expect(standardTemplates("chat", "me")).toHaveLength(9);
-    expect(standardTemplates("templates", "me")).toHaveLength(6);
+    expect(standardTemplates("chat", "me")).toHaveLength(6);
+    expect(standardTemplates("templates", "me")).toHaveLength(1);
     for (const t of templates) {
       expect(t).toMatchObject({ ownerId: "me", visibility: "private" });
       for (const text of [t.labelSE, t.contentSE, t.labelEN, t.contentEN]) expect(text.trim()).not.toBe("");

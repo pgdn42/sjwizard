@@ -136,11 +136,11 @@ function write(input: HTMLInputElement, value: string) {
 describe("the text fields", () => {
   it("show the name in a template at once but save it after a pause", () => {
     render();
-    expect(host.querySelector(".t-sample")?.textContent).toBe("Hej! Jag heter Elin. Vad kan jag hjälpa dig med?");
+    expect(host.querySelector(".t-sample")?.textContent).toBe("Hejsan du chattar med Elin.Hur kan jag hjälpa dig?");
     write(nameField(), "Ma");
     pass(300);
     write(nameField(), "Maja ");
-    expect(host.querySelector(".t-sample")?.textContent).toContain("Jag heter Maja.");
+    expect(host.querySelector(".t-sample")?.textContent).toContain("du chattar med Maja.");
     pass(600);
     expect(patches).toEqual([]);
     pass(200);

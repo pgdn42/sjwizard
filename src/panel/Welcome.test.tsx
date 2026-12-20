@@ -64,9 +64,9 @@ describe("the name that writes itself", () => {
       pass(50);
       const name = nameField().placeholder;
       seen.add(name);
-      expect(greeting()).toBe(`Hej! Jag heter ${name}. Vad kan jag hjälpa dig med?`);
-      expect(find(".w-pair").textContent).toContain(`My name is ${name}.`);
-      expect(find(".w-pair").textContent).toContain(`/${name}`);
+      expect(greeting()).toBe(`Hejsan du chattar med ${name}.Hur kan jag hjälpa dig?`);
+      expect(find(".w-pair").textContent).toContain(`you're chatting with ${name}.`);
+      expect(find(".w-pair").textContent).toContain(`du chattar med ${name}.Ett ögonblick`);
     }
     for (const step of ["E", "El", "Eli", "Elin", "", "O", "Om", "Oma", "Omar"]) expect(seen).toContain(step);
     expect(nameField().value).toBe("");
@@ -90,7 +90,7 @@ describe("the name that writes itself", () => {
     act(() => nameField().focus());
     expect(timersLeft()).toBe(0);
     expect(nameField().placeholder).toBe("");
-    expect(greeting()).toBe("Hej! Jag heter Namn. Vad kan jag hjälpa dig med?");
+    expect(greeting()).toBe("Hejsan du chattar med Namn.Hur kan jag hjälpa dig?");
   });
 
   it("starts again when the field is left empty, also after something was typed and taken away", () => {
@@ -116,7 +116,7 @@ describe("the name that writes itself", () => {
     write(nameField(), "Maja");
     act(() => nameField().blur());
     expect(timersLeft()).toBe(0);
-    expect(greeting()).toContain("Jag heter Maja.");
+    expect(greeting()).toContain("du chattar med Maja.");
   });
 
   it("gives way to a typed name, even without focus first", () => {
@@ -125,7 +125,7 @@ describe("the name that writes itself", () => {
     write(nameField(), "Maja");
     expect(timersLeft()).toBe(0);
     pass(10_000);
-    expect(greeting()).toBe("Hej! Jag heter Maja. Vad kan jag hjälpa dig med?");
+    expect(greeting()).toBe("Hejsan du chattar med Maja.Hur kan jag hjälpa dig?");
   });
 
   it("leaves no timer behind when the page closes", () => {
