@@ -1,6 +1,6 @@
 // A module of cells: the form itself, and for a case its underärenden below.
 
-import { useRef, type ReactNode } from "react";
+import { useRef, type MouseEvent, type ReactNode } from "react";
 import type { FormData } from "../types";
 import { iconOf, plainIconOf, showsOn } from "./buttons";
 import { cx } from "./dom";
@@ -276,12 +276,33 @@ interface CellViewProps {
   onChange: (value: string) => void;
 }
 
+/**
+ * A click anywhere in a cell with a list or a date opens the list or the
+ * calendar. Only the time, and the list or field itself, keep their own click.
+ */
+function openFromCell(e: MouseEvent<HTMLElement>) {
+  const target = e.target as Element;
+  if (target.closest("[data-own-click]")) return;
+  const opener = e.currentTarget.querySelector<HTMLInputElement | HTMLSelectElement>("[data-opens]");
+  if (!opener || (opener.tagName === "SELECT" && target === opener)) return;
+  try {
+    opener.showPicker?.();
+  } catch {
+    // Not where the browser allows it; the field still has the focus.
+  }
+}
+
 function CellView({ cell, label, showLabel, flex, value, missing, fields, onPick, onChange }: CellViewProps) {
   const isDate = cell.kind === "date";
+  const isChoice = CHOICES[cell.kind] !== undefined;
   // Two inputs cannot share one <label>; theirs are named one by one.
   const Wrapper = isDate ? "div" : "label";
   return (
-    <Wrapper className={cx("p-cell", isDate && "is-date", missing && "is-missing")} style={{ flex }}>
+    <Wrapper
+      className={cx("p-cell", isDate && "is-date", isChoice && "is-choice", missing && "is-missing")}
+      style={{ flex }}
+      onClick={!onPick && (isDate || isChoice) ? openFromCell : undefined}
+    >
       {showLabel && <span className="p-label">{label}</span>}
       {isDate ? (
         <DateInputs names={fields.map((f) => f.name)} value={value} calendar={showLabel} onChange={onChange} />
@@ -298,7 +319,7 @@ function CellInput(props: { cell: Cell; name: string; value: string; onChange: (
   const choices = CHOICES[cell.kind];
   if (choices) {
     return (
-      <select aria-label={name} value={value} onChange={(e) => props.onChange(e.target.value)}>
+      <select data-opens aria-label={name} value={value} onChange={(e) => props.onChange(e.target.value)}>
         {/* A value from Siebel outside the list must not look like the first one in it. */}
         {(choices.includes(value) ? choices : [value, ...choices]).map((choice) => (
           <option key={choice} value={choice}>
@@ -344,6 +365,7 @@ function DateInputs(props: {
         }}
       />
       <input
+        data-own-click
         aria-label={props.names[1]}
         value={time.slice(0, 5)}
         onChange={(e) => set(date, e.target.value.replaceAll("T", ""))}
@@ -355,22 +377,24 @@ function DateInputs(props: {
             className="p-calendar"
             aria-label="Välj datum"
             title="Välj datum"
+            data-own-click
             onClick={() => calendar.current?.showPicker?.()}
           >
             <Icon name="calendar" size={12} />
           </button>
-          {/* Only its calendar is used; what it shows follows the computer's language. */}
-          <input
-            ref={calendar}
-            type="date"
-            className="p-calendar-source"
-            tabIndex={-1}
-            aria-hidden="true"
-            value={/^\d{4}-\d{2}-\d{2}$/.test(date) ? date : ""}
-            onChange={(e) => e.target.value && set(e.target.value, time)}
-          />
         </>
       )}
+      {/* Only its calendar is used; what it shows follows the computer's language. */}
+      <input
+        ref={calendar}
+        data-opens
+        type="date"
+        className="p-calendar-source"
+        tabIndex={-1}
+        aria-hidden="true"
+        value={/^\d{4}-\d{2}-\d{2}$/.test(date) ? date : ""}
+        onChange={(e) => e.target.value && set(e.target.value, time)}
+      />
     </span>
   );
 }

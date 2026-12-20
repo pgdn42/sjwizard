@@ -478,9 +478,15 @@
   padding: 3px 7px 1px;
   background: var(--field);
 }
+/* Inside the cell: a cell at the module's edge would have half of it cut off. */
 .p-cell:focus-within {
   z-index: 1;
   outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+/* The whole cell opens the list or the calendar, not just the line of text. */
+.p-cell:is(.is-choice, .is-date) {
+  cursor: pointer;
 }
 .p-cell.is-missing {
   --field: var(--warn-bg);

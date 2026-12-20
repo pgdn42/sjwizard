@@ -1,0 +1,49 @@
+name: Extension release
+
+# Push a tag, and the extension is built, zipped and put on a release of that
+# name. The web page link "Hämta tillägget" goes to the latest one.
+#
+#   git tag v2.0.1
+#   git push origin v2.0.1
+on:
+  push:
+    tags: ["*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      # The Firebase settings come from the repository's secrets, as they come
+      # from .env.local on your own computer.
+      - run: npm run build
+        env:
+          VITE_API_KEY: ${{ secrets.VITE_API_KEY }}
+          VITE_AUTH_DOMAIN: ${{ secrets.VITE_AUTH_DOMAIN }}
+          VITE_PROJECT_ID: ${{ secrets.VITE_PROJECT_ID }}
+          VITE_STORAGE_BUCKET: ${{ secrets.VITE_STORAGE_BUCKET }}
+          VITE_MESSAGING_SENDER_ID: ${{ secrets.VITE_MESSAGING_SENDER_ID }}
+          VITE_APP_ID: ${{ secrets.VITE_APP_ID }}
+          VITE_MEASUREMENT_ID: ${{ secrets.VITE_MEASUREMENT_ID }}
+      # A build without them would install fine and then fail to sign in.
+      - name: Check that the build has the Firebase settings
+        run: grep -rq "${{ secrets.VITE_PROJECT_ID }}" dist/assets
+      - name: Zip the extension
+        run: cd dist && zip -qr "../sjwizard-${GITHUB_REF_NAME}.zip" .
+      - name: Make the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$GITHUB_REF_NAME" "sjwizard-${GITHUB_REF_NAME}.zip"
+          --title "SJ Wizard $GITHUB_REF_NAME"
+          --generate-notes
+          --notes "Packa upp zip-filen och läs in mappen under chrome://extensions (Läs in okomprimerat tillägg). Har du en äldre version: ersätt filerna i mappen och tryck på Uppdatera."

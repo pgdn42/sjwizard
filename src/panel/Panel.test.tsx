@@ -528,6 +528,31 @@ describe("underärenden", () => {
 });
 
 describe("a cell", () => {
+  it("opens its list or its calendar from anywhere in it, but not from the time", async () => {
+    await open();
+    const opened: string[] = [];
+    const pickers = [HTMLInputElement.prototype, HTMLSelectElement.prototype];
+    for (const proto of pickers) {
+      Object.defineProperty(proto, "showPicker", {
+        configurable: true,
+        value(this: HTMLElement) {
+          opened.push(this.getAttribute("aria-label") ?? this.getAttribute("type") ?? "");
+        },
+      });
+    }
+    try {
+      const cellOf = (name: string) => named(name, module(EVF)).closest<HTMLElement>(".p-cell")!;
+      await click(module(EVF).querySelector("select")!.closest(".p-cell")!.querySelector<HTMLElement>(".p-label")!);
+      await click(cellOf("Avgångsdatum").querySelector(".p-label")!);
+      await click(named("Avgångsdatum", module(EVF)));
+      await click(named("Avgångstid", module(EVF)));
+      await click(cellOf("Tågnummer").querySelector(".p-label")!);
+      expect(opened).toEqual(["Beslut", "date", "date"]);
+    } finally {
+      for (const proto of pickers) Reflect.deleteProperty(proto, "showPicker");
+    }
+  });
+
   it("shows a value from Siebel that is not among the choices as it is", async () => {
     await open();
     await act(async () =>
