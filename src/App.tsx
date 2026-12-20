@@ -22,21 +22,19 @@ import { Notes } from "./components/Notes";
 import { Templates } from "./components/Templates";
 import { Ticket } from "./components/Ticket";
 import { ChatModule } from "./components/ChatModule"; 
+import { AssistantModule } from "./components/AssistantModule";
 import { SettingsModal } from "./components/SettingsModal";
-import { ModuleWrapper } from "./components/ModuleWrapper";
+import { ModuleWrapper, MODULE_GAP } from "./components/ModuleWrapper";
 import type {
   FormData,
   ErsattningData,
   MerkostnadData,
   ChatTemplateData,
-  UserSettings,
+  ModuleLayout,
+  ModuleSpan,
 } from "./types";
-import {
-  onCollectionUpdate,
-  getUserSettings,
-  createUserSettings,
-  updateUserSettings,
-} from "./services/firestoreService";
+import { onCollectionUpdate } from "./services/firestoreService";
+import { useUserSettings } from "./sync/useUserSettings";
 import { replaceTemplateVariables } from "./utils";
 import { sortChatTemplates } from "./utils/chatTemplateSort";
 import { mirrorChatTemplates } from "./sync/autocompleteBridge";
@@ -47,7 +45,6 @@ import MagicWandIcon from "./assets/magicWandIcon";
 import MagicWandIconFilled from "./assets/magicWandIconFilled";
 import MapIcon from "./assets/mapIcon";
 import { Auth } from "./components/Auth";
-import { defaultUserSettings } from "./data/defaultUserSettings";
 import { Toolbar } from "./components/Toolbar";
 
 
@@ -110,10 +107,23 @@ const initialFormData: FormData = {
 
 function App() {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  const [isAuthResolved, setAuthResolved] = useState(false);
   const [formData, setFormData] = useState<FormData>(initialFormData);
   const [isSettingsOpen, setSettingsOpen] = useState(false);
-  const [userSettings, setUserSettings] = useState<UserSettings>(defaultUserSettings);
+  const {
+    settings: userSettings,
+    status: settingsStatus,
+    activeLayoutId,
+    layout,
+    saveFailed,
+    layoutJustSaved,
+    retry: retrySettings,
+    changeLayout,
+    saveButtons,
+    switchLayout,
+    renameLayout,
+    saveChatOrder,
+  } = useUserSettings(currentUser?.uid ?? null);
   
   const [allTemplates, setAllTemplates] = useState<TemplateData[]>([]);
   // New state for Chat Templates
@@ -132,13 +142,9 @@ function App() {
     })
   );
 
-  const [flashSave, setFlashSave] = useState(false);
-  const layoutTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-
   // Load signals for the autocomplete mirror: it must never write the initial
-  // empty array over a good corpus. `isLoading` cannot answer this - it is
-  // cleared by the settings fetch (and immediately when signed out), not by the
-  // chat-template snapshot.
+  // empty array over a good corpus. The loading screen cannot answer this - it
+  // waits for auth and the settings, not for the chat-template snapshot.
   const authResolvedRef = useRef(false);
   const chatTemplatesLoadedRef = useRef(false);
 
@@ -146,11 +152,7 @@ function App() {
   const [editingLayoutName, setEditingLayoutName] = useState<string>("");
   const [isAddModuleModalOpen, setIsAddModuleModalOpen] = useState(false);
 
-  const activeLayoutId = userSettings.activeLayoutId || "1";
-  const savedLayouts = userSettings.savedLayouts || defaultUserSettings.savedLayouts;
-  const layout = savedLayouts[activeLayoutId] || defaultUserSettings.savedLayouts["1"];
-
-  const ALL_MODULES = ["chat", "templates", "ersattning", "merkostnader", "notes", "ticket"];
+  const ALL_MODULES = ["chat", "templates", "ersattning", "merkostnader", "notes", "ticket", "assistant"];
   const missingModules = ALL_MODULES.filter(id => !layout.some(m => m.id === id));
   
   const titleMap: Record<string, string> = {
@@ -159,119 +161,61 @@ function App() {
     ersattning: "Ersättning vid försening",
     merkostnader: "Merkostnader",
     notes: "Noteringar",
-    ticket: "Biljett"
+    ticket: "Biljett",
+    assistant: "Assistant"
   };
 
-  const handleLayoutChange = (newLayout: any[]) => {
-    const newSettings = {
-      ...userSettings,
-      savedLayouts: {
-        ...savedLayouts,
-        [activeLayoutId]: newLayout,
-      }
-    };
-    setUserSettings(newSettings); 
+  const updateModule = (id: string, change: Partial<ModuleLayout>) =>
+    changeLayout((modules) => modules.map((m) => (m.id === id ? { ...m, ...change } : m)));
 
-    if (layoutTimeoutRef.current) clearTimeout(layoutTimeoutRef.current);
-    layoutTimeoutRef.current = setTimeout(() => {
-      if (currentUser) {
-        // Auto-save without triggering another local state update to prevent bouncing
-        import("./services/firestoreService").then(({ updateUserSettings }) => {
-            updateUserSettings(currentUser.uid, newSettings);
-        });
-      }
-      setFlashSave(true);
-      setTimeout(() => setFlashSave(false), 500);
-    }, 3000);
-  };
-
-  const handleRemoveModule = (moduleId: string) => {
-    const newLayout = layout.filter((m) => m.id !== moduleId);
-    handleLayoutChange(newLayout);
-  };
+  const handleRemoveModule = (moduleId: string) =>
+    changeLayout((modules) => modules.filter((m) => m.id !== moduleId));
 
   const handleSaveLayoutName = (id: string) => {
-    if (editingLayoutName.trim() === "") {
-        setEditingLayoutId(null);
-        return;
-    }
-    const newSettings = {
-      ...userSettings,
-      layoutNames: {
-        ...(userSettings.layoutNames || {}),
-        [id]: editingLayoutName.trim()
-      }
-    };
-    setUserSettings(newSettings);
-    if (currentUser) {
-      import("./services/firestoreService").then(({ updateUserSettings }) => {
-        updateUserSettings(currentUser.uid, newSettings);
-      });
-    }
+    const name = editingLayoutName.trim();
+    if (name !== "") renameLayout(id, name);
     setEditingLayoutId(null);
   };
 
   const handleAddModule = (moduleId: string) => {
-    const newLayout = [...layout, { id: moduleId, isCollapsed: false }];
-    handleLayoutChange(newLayout);
+    changeLayout((modules) => [...modules, { id: moduleId, isCollapsed: false }]);
     setIsAddModuleModalOpen(false);
   };
 
-  const handleDragEnd = (event: DragEndEvent) => {
-    const { active, over } = event;
-    if (active.id !== over?.id) {
-      const oldIndex = layout.findIndex((item) => item.id === active.id);
-      const newIndex = layout.findIndex((item) => item.id === over?.id);
-      const newLayout = arrayMove(layout, oldIndex, newIndex);
-      handleLayoutChange(newLayout);
-    }
+  const handleDragEnd = ({ active, over }: DragEndEvent) => {
+    if (!over || active.id === over.id) return;
+    changeLayout((modules) => {
+      const from = modules.findIndex((m) => m.id === active.id);
+      const to = modules.findIndex((m) => m.id === over.id);
+      return from < 0 || to < 0 ? modules : arrayMove(modules, from, to);
+    });
   };
 
-  const handleToggleCollapse = (id: string, collapsed: boolean) => {
-    const newLayout = layout.map(item => item.id === id ? { ...item, isCollapsed: collapsed } : item);
-    handleLayoutChange(newLayout);
-  };
+  const handleToggleCollapse = (id: string, isCollapsed: boolean) =>
+    updateModule(id, { isCollapsed });
 
-  const handleResizeEnd = (id: string, width: string, height: string) => {
-    const newLayout = layout.map(item => item.id === id ? { ...item, width, height } : item);
-    handleLayoutChange(newLayout);
-  };
+  const handleSpanChange = (id: string, span: ModuleSpan) => updateModule(id, { span });
 
-  const switchLayout = (id: string) => {
-    const newSettings = { ...userSettings, activeLayoutId: id };
-    setUserSettings(newSettings);
-    if (currentUser) {
-      import("./services/firestoreService").then(({ updateUserSettings }) => {
-          updateUserSettings(currentUser.uid, newSettings);
-      });
-    }
-  };
-
-  const handleChatOrderChange = (order: string[]) => {
-    const newSettings = { ...userSettings, chatTemplateOrder: order };
-    setUserSettings(newSettings);
-    if (currentUser) {
-      updateUserSettings(currentUser.uid, newSettings);
-    }
-  };
+  // Only the height is kept: the width comes from the module's span.
+  const handleResizeEnd = (id: string, _width: string, height: string) =>
+    updateModule(id, { height });
 
   // Effect to listen for auth state changes
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       authResolvedRef.current = true;
+      setAuthResolved(true);
       setCurrentUser(user);
     });
     return () => unsubscribe();
   }, []);
 
-  // Effect to load all user data
+  // Effect to load the templates; the settings have their own hook
   useEffect(() => {
     if (!currentUser) {
       chatTemplatesLoadedRef.current = false;
       setAllTemplates([]);
       setChatTemplates([]);
-      setUserSettings(defaultUserSettings);
-      setIsLoading(false);
       return;
     }
 
@@ -305,22 +249,6 @@ function App() {
         setChatTemplates(chats);
       }
     );
-
-    // 3. Load User Settings
-    const loadUserSettings = async () => {
-      const settings = (await getUserSettings(
-        currentUser.uid
-      )) as UserSettings | null;
-      if (settings) {
-        setUserSettings(settings);
-      } else {
-        await createUserSettings(currentUser.uid, defaultUserSettings);
-        setUserSettings(defaultUserSettings);
-      }
-      setIsLoading(false);
-    };
-
-    loadUserSettings();
 
     return () => {
       unsubscribeTemplates();
@@ -477,9 +405,9 @@ function App() {
   //
   // Signing out mid-session does mirror the empty list: clearing the templates
   // changes `chatTemplates`, which re-runs this. Starting up already signed out
-  // generally does not. Auth resolving flips a ref and hands setCurrentUser the
-  // null it already holds, so it causes no render of its own, and the mount
-  // render that does happen usually lands before it - with the ref still false.
+  // generally does not. Auth resolving hands setCurrentUser the null it already
+  // holds, so nothing this effect depends on changes, and the mount run that
+  // does happen usually lands before it - with the ref still false.
   // The previous session's corpus therefore tends to survive a signed-out cold
   // start until the next sign-in. Stale, but readable, which is the better
   // failure of the two: the alternative wipes the agent's templates every time
@@ -619,18 +547,23 @@ function App() {
     signOut(auth).catch((error) => console.error("Logout Error:", error));
   };
 
-  const handleSettingsSave = async (newSettings: UserSettings) => {
-    if (!currentUser) return;
-    setUserSettings(newSettings);
-    await updateUserSettings(currentUser.uid, newSettings);
-  };
-
-  if (isLoading) {
+  if (!isAuthResolved || (currentUser && settingsStatus === "loading")) {
     return <div className="app-container">Loading...</div>;
   }
 
   if (!currentUser) {
     return <Auth />;
+  }
+
+  // No panel without the stored settings: the defaults would look like the
+  // agent's buttons had vanished.
+  if (settingsStatus === "error") {
+    return (
+      <div className="app-container" role="alert">
+        <p>Couldn't load your buttons and layouts. They are still saved; check the connection and try again.</p>
+        <button className="button" onClick={retrySettings}>Try again</button>
+      </div>
+    );
   }
 
   return (
@@ -683,7 +616,7 @@ function App() {
                         fontSize: "12px",
                         color: activeLayoutId === id ? "#fff" : "var(--color-placeholder)",
                         backgroundColor: activeLayoutId === id 
-                          ? (flashSave ? "var(--color-success-light, #4caf50)" : "var(--color-primary)")
+                          ? (layoutJustSaved ? "var(--color-success-light, #4caf50)" : "var(--color-primary)")
                           : "var(--color-surface)",
                         transition: "background-color 0.3s ease",
                       }}
@@ -761,12 +694,18 @@ function App() {
         </div>
       </Toolbar>
 
+      {saveFailed && (
+        <p role="alert" style={{ margin: "0 10px 10px", color: "var(--color-error, #f44336)" }}>
+          Your last change couldn't be saved.
+        </p>
+      )}
+
       <DndContext
         sensors={sensors}
         collisionDetection={closestCenter}
         onDragEnd={handleDragEnd}
       >
-        <div style={{ display: "flex", flexWrap: "wrap", gap: "5px", justifyContent: "space-between" }}>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: `${MODULE_GAP}px`, justifyContent: "flex-start", alignItems: "flex-start" }}>
           <SortableContext
             items={layout.map((item) => item.id)}
             strategy={rectSortingStrategy}
@@ -812,7 +751,7 @@ function App() {
                       customButtons={userSettings.copyConfig.chat || []}
                       formData={formData}
                       templateOrder={userSettings.chatTemplateOrder || []}
-                      onOrderChange={handleChatOrderChange}
+                      onOrderChange={saveChatOrder}
                     />
                   );
                   break;
@@ -850,6 +789,9 @@ function App() {
                     </div>
                   );
                   break;
+                case "assistant":
+                  content = <AssistantModule />;
+                  break;
                 default:
                   return null;
               }
@@ -861,7 +803,8 @@ function App() {
                   title={titleMap[item.id] || item.id}
                   isCollapsed={item.isCollapsed}
                   onToggleCollapse={handleToggleCollapse}
-                  width={item.width}
+                  span={item.span}
+                  onSpanChange={handleSpanChange}
                   height={item.height}
                   onResizeEnd={handleResizeEnd}
                   onRemove={handleRemoveModule}
@@ -930,7 +873,7 @@ function App() {
         isOpen={isSettingsOpen}
         onClose={() => setSettingsOpen(false)}
         userSettings={userSettings}
-        onSave={handleSettingsSave}
+        onSave={saveButtons}
         currentUser={currentUser}
         onLogout={handleLogout}
       />

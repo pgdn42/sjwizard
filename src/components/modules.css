@@ -1040,6 +1040,120 @@ button:disabled:hover {
   padding-left: 4px;
   padding-right: 4px;
 }
+
+/* --- Chat Templates at narrow widths ---
+   The module can sit beside another one at a third or half of the panel, so it
+   sizes itself off its own width, not the panel's. The queries read the
+   container's content box (the module minus its 10px padding). Layout
+   containment comes with container-type; the edit modal is portalled to body,
+   so nothing fixed-position lives inside. */
+.chat-templates-module {
+  container: chat-templates / inline-size;
+}
+
+.chat-templates-module .searchable-select {
+  min-width: 0;
+}
+
+/* The controls badge now holds four buttons (~110px). Beside it the header
+   keeps clear of it; once that leaves too little room for the title and the
+   copy buttons, the header drops below the badge row and takes the full width. */
+.module-wrapper-container.expanded .chat-templates-module > .section-header {
+  padding-right: 105px;
+}
+
+/* Copy buttons that do not fit beside the title get a line of their own
+   rather than scrolling out of sight. */
+.chat-templates-module > .section-header {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+
+@container chat-templates (max-width: 299px) {
+  .module-wrapper-container.expanded .chat-templates-module > .section-header {
+    padding: 28px 0 0 0;
+  }
+
+  .chat-templates-module .section-title {
+    flex-shrink: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+/* Tight: SE/EN share what is left after the handle and the pencil, their
+   labels scroll on hover as before, and the search row keeps every button
+   with the input giving up the room. */
+@container chat-templates (max-width: 259px) {
+  .chat-templates-module .chat-template-row {
+    gap: 4px;
+  }
+
+  .chat-templates-module .chat-row-drag-handle {
+    padding: 0;
+  }
+
+  .chat-templates-module .chat-template-button {
+    gap: 4px;
+    padding: 0 5px;
+    overflow: hidden;
+  }
+
+  .chat-templates-module .flag-icon {
+    width: 16px;
+  }
+
+  .chat-templates-module .row-edit-button {
+    width: 26px;
+  }
+
+  .chat-templates-module .template-controls {
+    gap: 4px;
+  }
+
+  .chat-templates-module .template-controls .input {
+    padding: 6px;
+    font-size: 13px;
+  }
+
+  .chat-templates-module .template-controls .button-svg {
+    flex-shrink: 0;
+  }
+
+  .chat-templates-module .template-controls .button-svg svg {
+    width: 20px;
+    height: 20px;
+  }
+
+  /* Side by side, the two language buttons left each other a couple of
+     letters. Here they stack instead - Swedish over English, each with the
+     row's full width - with the handle and the pencil spanning both lines.
+     Columns are placed explicitly, so a row without its handle (while a
+     search disables reordering) keeps the same shape. */
+  .chat-templates-module .chat-template-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    row-gap: 3px;
+  }
+
+  .chat-templates-module .chat-row-drag-handle {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+  }
+
+  .chat-templates-module .chat-template-button {
+    grid-column: 2;
+    height: 28px;
+  }
+
+  .chat-templates-module .row-edit-button {
+    grid-column: 3;
+    grid-row: 1 / span 2;
+  }
+}
+
 /* --- Custom Templates Dropdown --- */
 
 .custom-dropdown-list {
@@ -1171,4 +1285,507 @@ button:disabled:hover {
   border-radius: 2px;
   flex-shrink: 0;
   display: block;
+}
+
+/* --- Assistant Module --- */
+/* The module's own layout. Everything here is assistant- prefixed and built
+   from the theme tokens above, so it follows whatever the panel is themed as. */
+.assistant-module {
+  min-height: 0;
+  /* Sized off its own width so it works beside another module. Layout
+     containment comes with it; nothing inside is fixed-position. */
+  container: assistant / inline-size;
+}
+
+.assistant-header {
+  justify-content: space-between;
+}
+
+/* Clear of the four-button controls badge (~110px) on the right. */
+.module-wrapper-container.expanded .assistant-header {
+  padding-right: 105px;
+}
+
+.assistant-tabs {
+  margin-bottom: 0;
+  flex-grow: 1;
+  min-width: 0;
+}
+
+.assistant-tabs .tab-button {
+  padding: 6px 12px;
+}
+
+.assistant-status-dot {
+  flex-shrink: 0;
+  width: 12px;
+  height: 12px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--color-border);
+  background-color: var(--color-placeholder);
+}
+
+.assistant-status-up {
+  background-color: #4caf50;
+  border-color: #4caf50;
+}
+
+.assistant-status-down {
+  background-color: var(--color-error, #f44336);
+  border-color: var(--color-error, #f44336);
+}
+
+.assistant-status-outdated,
+.assistant-status-no-permission {
+  background-color: #e0a526;
+  border-color: #e0a526;
+}
+
+.assistant-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-grow: 1;
+  min-height: 0;
+}
+
+.assistant-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 12px;
+  background-color: var(--color-containerbg2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--border-radius);
+}
+
+.assistant-card p {
+  margin: 0;
+}
+
+/* Server details and error text can carry a long address; it breaks rather
+   than widening the module. */
+.assistant-card,
+.assistant-banner > span,
+.assistant-error {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.assistant-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  font-size: 0.9em;
+  border-radius: var(--border-radius);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-containerbg2);
+}
+
+.assistant-banner-error {
+  border-color: var(--color-error, #f44336);
+}
+
+.assistant-banner-warn {
+  border-color: #e0a526;
+}
+
+.assistant-primary {
+  background-color: var(--color-primary);
+  border-color: var(--color-primary);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.assistant-primary:hover:not(:disabled) {
+  background-color: #00c2cc;
+  border-color: #00c2cc;
+}
+
+.assistant-module button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.assistant-link-button {
+  background: none;
+  border: none;
+  padding: 2px 4px;
+  color: var(--color-primary);
+  text-decoration: underline;
+}
+
+.assistant-link-button:hover {
+  color: #00c2cc;
+}
+
+.assistant-muted {
+  color: var(--color-placeholder);
+  font-size: 0.85em;
+}
+
+.assistant-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--color-error, #f44336);
+  font-size: 0.9em;
+}
+
+.assistant-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.assistant-actions button {
+  padding: 4px 8px;
+  font-size: 0.85em;
+}
+
+.assistant-input-row {
+  display: flex;
+  gap: 6px;
+  align-items: stretch;
+}
+
+.assistant-input-row input,
+.assistant-input-row textarea {
+  flex-grow: 1;
+  min-width: 0;
+}
+
+.assistant-input-row textarea {
+  resize: vertical;
+}
+
+/* The send button keeps its line and its label; the input gives up the room. */
+.assistant-input-row button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.assistant-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.assistant-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--color-placeholder);
+  font-size: 0.85em;
+}
+
+.assistant-progress-text {
+  flex-grow: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.assistant-spinner {
+  flex-shrink: 0;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--color-border);
+  border-top-color: var(--color-primary);
+  border-radius: 50%;
+  animation: assistant-spin 0.8s linear infinite;
+}
+
+@keyframes assistant-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* --- Assistant: RAG tab --- */
+.assistant-rag {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-grow: 1;
+  min-height: 0;
+}
+
+.assistant-threads {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex-grow: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.assistant-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px;
+  background-color: var(--color-containerbg2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--border-radius);
+}
+
+.assistant-turn {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.assistant-turn + .assistant-turn {
+  padding-top: 8px;
+  border-top: 1px solid var(--color-border);
+}
+
+.assistant-question {
+  align-self: flex-end;
+  max-width: 90%;
+  padding: 6px 10px;
+  background-color: var(--color-primary-hover);
+  border-radius: var(--border-radius);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.assistant-answer {
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.assistant-answer p,
+.assistant-answer ul {
+  margin: 0 0 6px 0;
+}
+
+.assistant-answer ul {
+  padding-left: 18px;
+}
+
+.assistant-answer a,
+.assistant-sources a {
+  color: #00c2cc;
+}
+
+.assistant-internal-note {
+  overflow-wrap: anywhere;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 10px;
+  font-size: 0.9em;
+  border-left: 3px solid #e0a526;
+  background-color: var(--color-containerbg);
+  border-radius: var(--border-radius);
+}
+
+.assistant-internal-label,
+.assistant-internal-badge {
+  color: #e0a526;
+  font-size: 0.8em;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.assistant-sources {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 0.85em;
+  overflow-wrap: anywhere;
+}
+
+.assistant-sources li {
+  margin-bottom: 2px;
+}
+
+.assistant-internal-badge {
+  margin-left: 6px;
+  padding: 0 4px;
+  border: 1px solid #e0a526;
+  border-radius: 3px;
+  /* The source list may break a long URL anywhere; the badge is one word. */
+  display: inline-block;
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+
+.assistant-rating {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.assistant-rate {
+  background: none;
+  border-color: transparent;
+  filter: grayscale(1);
+  opacity: 0.6;
+}
+
+.assistant-rate.active,
+.assistant-rate:hover {
+  filter: none;
+  opacity: 1;
+  border-color: var(--color-primary);
+}
+
+/* --- Assistant: Assist tab --- */
+.assistant-assist {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.assistant-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.assistant-toolbar > button {
+  padding: 4px 8px;
+  font-size: 0.85em;
+}
+
+.assistant-target {
+  display: flex;
+  align-items: center;
+  gap: 0;
+}
+
+.assistant-target button {
+  padding: 4px 8px;
+  font-size: 0.85em;
+  border-radius: 0;
+  color: var(--color-placeholder);
+}
+
+.assistant-target button:first-child {
+  border-radius: var(--border-radius) 0 0 var(--border-radius);
+}
+
+.assistant-target button:nth-child(2) {
+  border-radius: 0 var(--border-radius) var(--border-radius) 0;
+}
+
+.assistant-target button.active {
+  color: #ffffff;
+  background-color: var(--color-primary-hover);
+  border-color: var(--color-primary);
+}
+
+.assistant-target.pinned button.active {
+  background-color: var(--color-primary);
+}
+
+.assistant-pin-label {
+  margin-left: 6px;
+  color: var(--color-placeholder);
+  font-size: 0.8em;
+}
+
+.assistant-toolbar .assistant-link-button {
+  margin-left: auto;
+}
+
+.assistant-input {
+  width: 100%;
+  resize: vertical;
+}
+
+.assistant-instruction {
+  width: 100%;
+  font-size: 0.9em;
+}
+
+.assistant-chip {
+  border-radius: 999px;
+}
+
+.assistant-result {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  background-color: var(--color-containerbg2);
+  border: 1px solid var(--color-primary);
+  border-radius: var(--border-radius);
+}
+
+.assistant-result-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+
+/* --- Assistant at narrow widths ---
+   The queries read the module's content box (its width minus 10px padding). */
+
+/* Too narrow to sit between the drag badge and the controls badge: the tab
+   strip drops below the badge row and takes the full width. */
+@container assistant (max-width: 279px) {
+  .module-wrapper-container.expanded .assistant-header {
+    padding: 28px 0 0 0;
+  }
+}
+
+/* Half or a third of the panel: tighter padding, the toolbar stacks Grab over
+   the language switch, and the action rows share out their width. */
+@container assistant (max-width: 259px) {
+  .assistant-tabs .tab-button {
+    padding: 6px 8px;
+  }
+
+  .assistant-toolbar {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .assistant-toolbar .assistant-link-button {
+    margin-left: 0;
+  }
+
+  .assistant-assist .assistant-actions button {
+    flex: 1 1 auto;
+  }
+
+  .assistant-actions .assistant-rate {
+    padding: 4px 6px;
+  }
+
+  .assistant-thread,
+  .assistant-result,
+  .assistant-card {
+    padding: 8px;
+  }
+
+  .assistant-question {
+    max-width: 100%;
+  }
+
+  .assistant-input-row {
+    gap: 4px;
+  }
+
+  .assistant-input-row button {
+    padding: 6px 8px;
+    font-size: 0.9em;
+  }
+
+  .assistant-input-row input,
+  .assistant-input-row textarea {
+    padding: 6px;
+  }
+
+  .assistant-banner {
+    flex-wrap: wrap;
+  }
 }

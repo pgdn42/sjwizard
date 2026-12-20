@@ -15,35 +15,30 @@ const iconMap: { [key: string]: React.ComponentType } = {
 interface DynamicButtonRowProps {
   buttons: ModuleCopyConfig;
   formData: FormData;
-  contextData?: any; // <-- NEW PROP: Allow passing specific sub-case data for more flexible templates
+  contextData?: any;
+  contextType?: "ersattning" | "merkostnader";
   onClear?: () => void;
 }
 
 export function DynamicButtonRow({
   buttons,
   formData,
-  contextData, // <-- Destructure it
+  contextData,
+  contextType,
   onClear,
 }: DynamicButtonRowProps) {
   const handleButtonClick = (button: CustomButton) => {
     // Pass contextData to the engine
     if (button.type === "link") {
-      let url = buildStringFromTemplate(button.template, formData, contextData);
+      let url = buildStringFromTemplate(button.template, formData, contextData, contextType);
       if (url) {
         if (!/^https?:\/\//i.test(url)) {
           url = "https://" + url;
         }
-        chrome.windows.create({
-          url: url,
-          type: "popup",
-          width: 1350,
-          height: 1000,
-          left: 0,
-          top: 500
-        });
+        window.open(url, "", "width=1350,height=1000,screenX=0,screenY=500");
       }
     } else {
-      const textToCopy = buildStringFromTemplate(button.template, formData, contextData);
+      const textToCopy = buildStringFromTemplate(button.template, formData, contextData, contextType);
       navigator.clipboard.writeText(textToCopy);
     }
   };

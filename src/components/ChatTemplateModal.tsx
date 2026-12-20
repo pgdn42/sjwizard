@@ -9,6 +9,15 @@ import {
 } from "../services/firestoreService"; // Using your service
 import { parseTriggers } from "../utils/triggerParse";
 import { upsertTemplateInMirror } from "../sync/autocompleteBridge";
+import type { AssistConfig, RephraseRequest, TargetLang } from "../assist/types";
+import { AssistError, createSjRagClient } from "../assist/sjRagClient";
+import {
+  getAssistConfig,
+  hasHostPermission,
+  requestHostPermission,
+  subscribeAssistConfig,
+  subscribePermissions,
+} from "../sync/assistConfig";
 
 /**
  * The trigger fields as one line of text for the input. The declared type says
@@ -91,6 +100,113 @@ const blankTemplate = (userId: string): ChatTemplateData => ({
   triggersEN: [],
 });
 
+// --- the sj-rag helpers ------------------------------------------------------
+//
+// Polish and Fill send what the agent is writing to the user's own sj-rag, and
+// only on a click. They are the one part of this form that waits on the
+// network while the agent can keep typing, so every result is checked against
+// the form as it stands when the answer lands, not as it stood when the button
+// was pressed.
+
+type Lang = "SE" | "EN";
+type TextField = "labelSE" | "contentSE" | "labelEN" | "contentEN";
+
+const TARGET: Record<Lang, TargetLang> = { SE: "sv", EN: "en" };
+const LANG_NAME: Record<Lang, string> = { SE: "Swedish", EN: "English" };
+const otherLang = (lang: Lang): Lang => (lang === "SE" ? "EN" : "SE");
+
+const LABEL_INSTRUCTION = "This is a short button label; keep it to a few words.";
+const STALE_TEXT = "Text changed while polishing — try again";
+
+type HelperKind = `polish${Lang}` | `fill${Lang}`;
+
+/** One helper click: what it sends, and where the answers go. */
+interface HelperJob {
+  kind: HelperKind;
+  /**
+   * The fields the requests were built from, as they were. The answers only
+   * go in while the form still holds exactly these.
+   */
+  source: Partial<Record<TextField, string>>;
+  writes: { field: TextField; request: Omit<RephraseRequest, "signal"> }[];
+  /** Set when the writes land in the other language, over what may be there. */
+  overwrites?: Lang;
+}
+
+/**
+ * The alert for a failed helper call, or null when there is nothing to say:
+ * an abort is the modal closing, or a sibling request being called off.
+ */
+function helperErrorText(error: unknown): string | null {
+  if (error instanceof AssistError) {
+    return error.kind === "aborted" ? null : error.message;
+  }
+  return "Something went wrong talking to sj-rag.";
+}
+
+/**
+ * The saved sj-rag config and whether Chrome lets this page reach it. Both can
+ * change under an open modal - the Settings tab in another view, a revoke in
+ * chrome://extensions - so both are followed rather than read once.
+ */
+function useAssistAccess() {
+  const [config, setConfig] = useState<AssistConfig | null>(null);
+  const [permitted, setPermitted] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    // A change heard before the first read comes back is newer than that read.
+    let heard = false;
+    getAssistConfig().then((stored) => {
+      if (live && !heard) setConfig(stored);
+    });
+    const unsubscribe = subscribeAssistConfig((next) => {
+      heard = true;
+      if (live) setConfig(next);
+    });
+    return () => {
+      live = false;
+      unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!config) {
+      setPermitted(false);
+      return;
+    }
+    let live = true;
+    // Checks can overlap when permissions change twice in a row; only the
+    // latest one may answer.
+    let latest = 0;
+    const check = () => {
+      const mine = ++latest;
+      hasHostPermission(config.baseUrl).then((ok) => {
+        if (live && mine === latest) setPermitted(ok);
+      });
+    };
+    check();
+    const unsubscribe = subscribePermissions(check);
+    return () => {
+      live = false;
+      unsubscribe();
+    };
+  }, [config]);
+
+  // Chrome only prompts inside the click's own gesture, so the request is the
+  // first thing this reaches - no await, no state read that could wait.
+  const grant = () => {
+    if (!config) return;
+    requestHostPermission(config.baseUrl).then((ok) => {
+      if (ok) setPermitted(true);
+    });
+  };
+
+  return { config, permitted, grant };
+}
+
+const helperButtonStyle = { padding: "4px 8px", fontSize: "0.85em" };
+
 interface ChatTemplateModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -102,7 +218,15 @@ interface ChatTemplateModalProps {
    * delete, or for a close without saving.
    */
   onSaved?: (id: string) => void;
+  /**
+   * Where a new template goes, resolving to its id. Firestore unless the caller
+   * says otherwise: the history page follows wherever the panel keeps things.
+   */
+  createTemplate?: (template: ChatTemplateData) => Promise<string>;
 }
+
+const createInFirestore = (template: ChatTemplateData) =>
+  addDocument("chatTemplates", template);
 
 export function ChatTemplateModal({
   isOpen,
@@ -110,6 +234,7 @@ export function ChatTemplateModal({
   templateToEdit,
   userId,
   onSaved,
+  createTemplate = createInFirestore,
 }: ChatTemplateModalProps) {
   const [formData, setFormData] = useState<ChatTemplateData>(() =>
     blankTemplate(userId)
@@ -138,7 +263,31 @@ export function ChatTemplateModal({
   // the agent selecting text, not the agent asking to leave.
   const pressedOnOverlay = useRef(false);
 
+  const assist = useAssistAccess();
+
+  // The sj-rag helper in flight, if any: which one for the buttons, and its
+  // abort for the latch and for closing. As with `busy`, the ref is what stops
+  // a second click inside the same tick.
+  const [helper, setHelper] = useState<HelperKind | null>(null);
+  const helperCall = useRef<AbortController | null>(null);
+
+  // Bumped every time the form is seeded - opened, closed, handed another
+  // template. A helper answer that set out under an older generation belongs
+  // to a form that no longer exists and is dropped without a word.
+  const generation = useRef(0);
+
+  // The form as last rendered, for a helper answer that lands after its
+  // click's render is long gone.
+  const latestForm = useRef(formData);
+  latestForm.current = formData;
+
   useEffect(() => {
+    generation.current += 1;
+    helperCall.current?.abort();
+    helperCall.current = null;
+    setHelper(null);
+
+
     const seeded: ChatTemplateData = templateToEdit
       ? {
           ...templateToEdit,
@@ -160,6 +309,16 @@ export function ChatTemplateModal({
     setBusy(false);
     pressedOnOverlay.current = false;
   }, [templateToEdit, userId, isOpen]);
+
+  // The history page closes the modal by unmounting it rather than through
+  // isOpen, and a request it started should not outlive it either.
+  useEffect(
+    () => () => {
+      helperCall.current?.abort();
+      helperCall.current = null;
+    },
+    []
+  );
 
   const handleChange = (field: keyof ChatTemplateData, value: string) => {
     setFormData((prev) => ({ ...prev, [field]: value }));
@@ -186,7 +345,9 @@ export function ChatTemplateModal({
   };
 
   const handleSave = async () => {
-    if (busyRef.current) return;
+    // A helper answer landing mid-save would change the form under a doc that
+    // has already been sent.
+    if (busyRef.current || helperCall.current) return;
 
     const triggersSE = parseTriggers(triggersSEText);
     const triggersEN = parseTriggers(triggersENText);
@@ -213,7 +374,7 @@ export function ChatTemplateModal({
         await updateDocument("chatTemplates", templateToEdit.id, payload);
         id = templateToEdit.id;
       } else {
-        id = await addDocument("chatTemplates", {
+        id = await createTemplate({
           ...payload,
           createdAt: new Date().toISOString(),
         });
@@ -247,7 +408,7 @@ export function ChatTemplateModal({
   };
 
   const handleDelete = async () => {
-    if (busyRef.current) return;
+    if (busyRef.current || helperCall.current) return;
     if (templateToEdit?.id && window.confirm("Delete this template?")) {
         busyRef.current = true;
         setBusy(true);
@@ -261,9 +422,152 @@ export function ChatTemplateModal({
     }
   }
 
+  const runHelper = async (job: HelperJob) => {
+    const { config } = assist;
+    if (!config || !assist.permitted) return;
+    if (busyRef.current || helperCall.current) return;
+
+    const call = new AbortController();
+    helperCall.current = call;
+    const startedIn = generation.current;
+    setHelper(job.kind);
+
+    // Every request goes out first and nothing is written until all of them
+    // are back: a Fill that got its content but not its label would leave the
+    // other language half one thing and half another.
+    let texts: string[];
+    try {
+      const client = createSjRagClient(config);
+      texts = await Promise.all(
+        job.writes.map(({ request }) =>
+          client.rephrase({ ...request, signal: call.signal }).then((r) => r.text)
+        )
+      );
+    } catch (error) {
+      // One failure sinks the lot, so the sibling still out is called off.
+      call.abort();
+      const text = helperErrorText(error);
+      if (text && generation.current === startedIn) alert(text);
+      return;
+    } finally {
+      // A reseed has already cleared the latch; a stale call must not clear a
+      // newer one's.
+      if (helperCall.current === call) {
+        helperCall.current = null;
+        setHelper(null);
+      }
+    }
+
+    if (generation.current !== startedIn) return;
+
+    const now = latestForm.current;
+    const changed = (Object.keys(job.source) as TextField[]).some(
+      (field) => now[field] !== job.source[field]
+    );
+    if (changed) {
+      alert(STALE_TEXT);
+      return;
+    }
+    if (texts.some((text) => !text.trim())) {
+      alert("sj-rag sent back an empty text.");
+      return;
+    }
+
+    // Checked against the form as it is now, not as it was at the click: the
+    // agent may have typed into the target side while the answer was on its
+    // way.
+    if (job.overwrites) {
+      const parts = job.writes
+        .filter(({ field }) => filled(now[field]))
+        .map(({ field }) => (field.startsWith("label") ? "label" : "content"));
+      if (
+        parts.length > 0 &&
+        !window.confirm(
+          `Replace the ${LANG_NAME[job.overwrites]} ${parts.join(" and ")}?`
+        )
+      ) {
+        return;
+      }
+    }
+
+    const updates: Partial<Record<TextField, string>> = {};
+    job.writes.forEach(({ field }, i) => {
+      updates[field] = texts[i];
+    });
+    setFormData((prev) => ({ ...prev, ...updates }));
+  };
+
+  const handlePolish = (lang: Lang) => {
+    const field: TextField = `content${lang}`;
+    const text = formData[field];
+    void runHelper({
+      kind: `polish${lang}`,
+      source: { [field]: text },
+      writes: [{ field, request: { text, target: TARGET[lang], style: "polish" } }],
+    });
+  };
+
+  const handleFill = (to: Lang) => {
+    const from = otherLang(to);
+    const label = formData[`label${from}`];
+    const content = formData[`content${from}`];
+    const target = TARGET[to];
+
+    const writes: HelperJob["writes"] = [
+      { field: `content${to}`, request: { text: content, target, style: "polish" } },
+    ];
+    // A label is only sent when there is one: an empty request would be a
+    // 400, and an empty label on the source side says nothing to translate.
+    if (filled(label)) {
+      writes.push({
+        field: `label${to}`,
+        request: { text: label, target, style: "polish", instruction: LABEL_INSTRUCTION },
+      });
+    }
+
+    void runHelper({
+      kind: `fill${to}`,
+      source: { [`label${from}`]: label, [`content${from}`]: content },
+      writes,
+      overwrites: to,
+    });
+  };
+
   if (!isOpen) return null;
 
   const isOwner = templateToEdit ? templateToEdit.ownerId === userId : true;
+
+  // The helpers write into the fields, so they are only offered where the
+  // fields can be written: to the owner, with a server set up.
+  const helpersShown = isOwner && assist.config !== null;
+  const helperLocked = busy || helper !== null;
+
+  const helperRow = (lang: Lang) => {
+    if (!helpersShown || !assist.permitted) return null;
+    const from = otherLang(lang);
+    return (
+      <div style={{display:'flex', justifyContent:'flex-end', gap:'6px', marginBottom:'10px'}}>
+        <button
+          type="button"
+          style={helperButtonStyle}
+          title={`Polish the ${LANG_NAME[lang]} content with sj-rag`}
+          disabled={helperLocked || !filled(formData[`content${lang}`])}
+          onClick={() => handlePolish(lang)}
+        >
+          {helper === `polish${lang}` ? "Polishing…" : "✨ Polish"}
+        </button>
+        <button
+          type="button"
+          style={helperButtonStyle}
+          title={`Write the ${LANG_NAME[lang]} side from the ${LANG_NAME[from]} one with sj-rag`}
+          disabled={helperLocked || !filled(formData[`content${from}`])}
+          onClick={() => handleFill(lang)}
+        >
+          {helper === `fill${lang}` ? "Filling…" : `Fill ${lang} from ${from}`}
+        </button>
+      </div>
+    );
+  };
 
   return createPortal(
     <div
@@ -293,6 +597,15 @@ export function ChatTemplateModal({
              </select>
           </div>
 
+          {helpersShown && !assist.permitted && (
+            <div style={{display:'flex', alignItems:'center', justifyContent:'space-between', gap:'8px'}}>
+              <span style={{fontSize:'0.85em'}}>Polish and Fill need Chrome access to sj-rag.</span>
+              <button type="button" style={helperButtonStyle} onClick={assist.grant}>
+                Grant access
+              </button>
+            </div>
+          )}
+
           <div style={{border:'1px solid var(--color-border)', padding:'10px', borderRadius:'var(--border-radius)', backgroundColor: 'var(--color-containerbg2)'}}>
              <h4 style={{marginTop:0, marginBottom:'10px', color: 'var(--color-primary)'}}>🇸🇪 Svenska</h4>
              <input
@@ -311,6 +624,7 @@ export function ChatTemplateModal({
                disabled={!isOwner}
                style={{fontFamily: 'monospace', marginBottom: '10px'}}
              />
+             {helperRow("SE")}
              <input
                type="text"
                placeholder="Triggers, kommaseparerade (t.ex. 'bok, boknr')"
@@ -338,6 +652,7 @@ export function ChatTemplateModal({
                disabled={!isOwner}
                style={{fontFamily: 'monospace', marginBottom: '10px'}}
              />
+             {helperRow("EN")}
              <input
                type="text"
                placeholder="Triggers, comma-separated (e.g., 'book, bookingno')"
@@ -362,11 +677,11 @@ export function ChatTemplateModal({
         <div className="modal-actions">
           <div className="modal-actions-left">
             {isOwner && (
-              <button onClick={handleSave} disabled={busy}>
+              <button onClick={handleSave} disabled={helperLocked}>
                 {busy ? "Saving…" : "Save"}
               </button>
             )}
-            {isOwner && templateToEdit?.id && <button onClick={handleDelete} disabled={busy} className="button-logout">Delete</button>}
+            {isOwner && templateToEdit?.id && <button onClick={handleDelete} disabled={helperLocked} className="button-logout">Delete</button>}
           </div>
           <button onClick={requestClose}>Cancel</button>
         </div>

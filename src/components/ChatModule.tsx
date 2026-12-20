@@ -392,7 +392,7 @@ export function ChatModule({
   };
 
   return (
-    <div className="section-container chat-module-container">
+    <div className="section-container chat-module-container chat-templates-module">
       <div className="section-header" style={{ marginBottom: "10px" }}>
         <span className="section-title">Chat Templates</span>
         <DynamicButtonRow

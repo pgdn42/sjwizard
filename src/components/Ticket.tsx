@@ -9,7 +9,6 @@ interface TicketProps {
     merkostnader: any;
     templates: any;
     notes: any;
-    train: any;
   };
   customButtons: ModuleCopyConfig;
   onChange: (field: string, value: string) => void;

@@ -45,7 +45,8 @@ export function ErsattningSubModule({
           <DynamicButtonRow
             buttons={customButtons}
             formData={formData}
-            contextData={subCase} // Pass sub-case as context
+            contextData={subCase}
+            contextType="ersattning"
           />
         </div>
 

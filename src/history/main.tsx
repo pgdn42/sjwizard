@@ -8,9 +8,10 @@ import { createRoot } from 'react-dom/client'
 import '../components/modules.css'
 import './history.css'
 import HistoryApp from './HistoryApp.tsx'
+import { extensionBackend } from '../panel/extension/backend.ts'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <HistoryApp />
+    <HistoryApp backend={extensionBackend} />
   </StrictMode>,
 )

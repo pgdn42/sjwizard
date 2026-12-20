@@ -169,6 +169,23 @@ describe("toMirrorTemplate", () => {
     });
   });
 
+  it.each([
+    ["contentSE", "Hej! Jag heter @Namn.", "contentEN"],
+    ["contentEN", "Your case number is @Ärendenummer", "contentSE"],
+  ] as const)("leaves out %s while it still has a field in it", (field, content, other) => {
+    // The history page saves templates with no panel there to fill them in.
+    const result = toMirrorTemplate(doc({ [field]: content }));
+
+    expect(result[field]).toBe("");
+    expect(result[other]).toBe(doc()[other]);
+  });
+
+  it("keeps an @ that is not a field", () => {
+    const contentSE = "Mejla kundservice@example.com eller @Okänd";
+
+    expect(toMirrorTemplate(doc({ contentSE })).contentSE).toBe(contentSE);
+  });
+
   it("passes text through untrimmed", () => {
     expect(toMirrorTemplate(doc({ contentSE: "  Hej!\n\n" }))).toMatchObject({
       contentSE: "  Hej!\n\n",

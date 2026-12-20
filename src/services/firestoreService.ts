@@ -10,8 +10,8 @@ import {
   updateDoc,
   deleteDoc,
   doc,
-  getDoc,
   setDoc,
+  runTransaction,
   type Query,
   type DocumentData,
 } from "firebase/firestore";
@@ -123,23 +123,30 @@ export async function deleteDocument(
 }
 //USER SETTINGS//
 /**
- * Fetches a single user settings document from Firestore.
+ * Listens to a user's settings document.
  *
- * @param userId - The ID of the user whose settings are being fetched.
- * @returns The user's settings data object, or null if it doesn't exist.
+ * `onData(null)` means the server itself says there is no document, so it is
+ * safe to create one. Offline with nothing cached, Firestore also reports a
+ * missing document, only marked `fromCache`; that is not an answer and goes to
+ * `onError`. The listener stays attached and delivers the document once the
+ * server is reached.
+ *
+ * @returns An unsubscribe function to detach the listener.
  */
-export async function getUserSettings(
-  userId: string
-): Promise<DocumentData | null> {
-  const docRef = doc(db, "userSettings", userId);
-  const docSnap = await getDoc(docRef);
-
-  if (docSnap.exists()) {
-    return docSnap.data();
-  } else {
-    // Document does not exist
-    return null;
-  }
+export function onUserSettingsUpdate(
+  userId: string,
+  onData: (data: DocumentData | null) => void,
+  onError: (error: Error) => void
+): () => void {
+  return onSnapshot(
+    doc(db, "userSettings", userId),
+    (snapshot) => {
+      if (snapshot.exists()) onData(snapshot.data());
+      else if (snapshot.metadata.fromCache) onError(new Error("The settings could not be reached."));
+      else onData(null);
+    },
+    onError
+  );
 }
 
 /**
@@ -170,4 +177,88 @@ export async function updateUserSettings(
   const docRef = doc(db, "userSettings", userId);
   // Using { merge: true } ensures we don't overwrite the entire document
   await setDoc(docRef, newSettings, { merge: true });
+}
+
+//SYNC: the account as the server has it//
+//
+// The extension shows its own copy and replaces that with what arrives here, so
+// nothing but the server's own word may get through. Firestore also reports an
+// empty list or a missing document when it is merely offline (`fromCache`), and
+// it reports our writes before the server has them (`hasPendingWrites`). Both
+// listeners ask for metadata changes: otherwise a list that was empty offline
+// and is empty on the server too would never be reported at all.
+
+/**
+ * The user's settings document, or null when the server says there is none.
+ * `onError` is also called while the server cannot be reached and nothing is
+ * known; the listener stays attached and answers once it can be.
+ */
+export function onServerUserSettings(
+  userId: string,
+  onData: (data: DocumentData | null) => void,
+  onError: (error: Error) => void
+): () => void {
+  return onSnapshot(
+    doc(db, "userSettings", userId),
+    { includeMetadataChanges: true },
+    (snapshot) => {
+      const { fromCache, hasPendingWrites } = snapshot.metadata;
+      if (fromCache && !snapshot.exists()) onError(new Error("The settings could not be reached."));
+      if (fromCache || hasPendingWrites) return;
+      onData(snapshot.exists() ? snapshot.data() : null);
+    },
+    onError
+  );
+}
+
+/** The documents the user may see: the public ones and their own. */
+export function onServerCollection(
+  collectionName: string,
+  userId: string,
+  onData: (data: DocumentData[]) => void,
+  onError: (error: Error) => void
+): () => void {
+  return onSnapshot(
+    query(
+      collection(db, collectionName),
+      or(where("visibility", "==", "public"), where("ownerId", "==", userId))
+    ),
+    { includeMetadataChanges: true },
+    (snapshot) => {
+      if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
+      // The doc id wins over any stored `id` field, as above.
+      onData(snapshot.docs.map((d) => ({ ...d.data(), id: d.id })));
+    },
+    onError
+  );
+}
+
+/**
+ * Changes the settings document on the basis of what it holds at that moment.
+ * `decide` gets null when there is none, and returns what to merge into it or
+ * null to leave it alone. If somebody else saves in between, it is asked again.
+ * Needs the server, so offline this is refused rather than queued.
+ */
+export async function changeUserSettings(
+  userId: string,
+  decide: (stored: DocumentData | null) => DocumentData | null
+): Promise<void> {
+  const docRef = doc(db, "userSettings", userId);
+  await runTransaction(db, async (transaction) => {
+    const snapshot = await transaction.get(docRef);
+    const changes = decide(snapshot.exists() ? snapshot.data() : null);
+    if (changes) transaction.set(docRef, changes, { merge: true });
+  });
+}
+
+/**
+ * Writes a document under an id made by us, whether or not it is there. Only
+ * the fields given are changed, and doing it twice is the same as doing it once.
+ */
+export async function setDocument(
+  collectionName: string,
+  docId: string,
+  data: DocumentData
+): Promise<void> {
+  await setDoc(doc(db, collectionName, docId), data, { merge: true });
 }

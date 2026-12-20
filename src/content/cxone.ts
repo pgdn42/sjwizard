@@ -1,7 +1,8 @@
 // SJ Wizard - CXone Agent content script.
 // Receives chat template text from the side panel and inserts it into the
 // chat reply box of the CXone Agent Workspace, runs the ghost-text autocomplete
-// on top of that same reply box, and captures the chat transcript beside it.
+// on top of that same reply box, captures the chat transcript beside it, and
+// reads or replaces the draft in it for the panel's Assistant module.
 //
 // This file is also loaded as a plain page script by the localhost harness,
 // where none of the extension APIs exist - so every chrome.* access is
@@ -16,6 +17,14 @@ import {
 import { insertTextAtCaret } from "./autocomplete/insert";
 import { startCapture } from "./capture/observer";
 import { createHistoryStore, historyArea } from "./capture/store";
+import { readChatText, replaceChatText } from "./composer";
+import type { ReplaceChatTextResponse } from "../assist/types";
+
+// The Assistant module's message types, restated rather than imported: the
+// contract in src/assist/types.ts is only ever imported type-only from here, so
+// that nothing from the panel side is bundled into this classic script.
+const READ_CHAT_TEXT = "READ_CHAT_TEXT";
+const REPLACE_CHAT_TEXT = "REPLACE_CHAT_TEXT";
 
 const isVisible = (el: HTMLElement): boolean => {
   const rect = el.getBoundingClientRect();
@@ -165,6 +174,34 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
         console.warn("SJ Wizard: Could not find the chat input field.");
       }
       sendResponse({ success });
+      return;
+    }
+
+    if (message?.type === READ_CHAT_TEXT) {
+      sendResponse(readChatText());
+      return;
+    }
+
+    if (
+      message?.type === REPLACE_CHAT_TEXT &&
+      typeof message.payload === "string" &&
+      typeof message.expected === "string" &&
+      (message.contactNo === null || typeof message.contactNo === "string")
+    ) {
+      // The replace waits for Lexical to reconcile before it can say whether it
+      // worked, so the answer goes out later and the channel is held open by
+      // returning true. A throw anywhere in it is a write that did not happen.
+      replaceChatText({
+        payload: message.payload,
+        expected: message.expected,
+        contactNo: message.contactNo,
+      })
+        .catch((error): ReplaceChatTextResponse => {
+          console.warn("SJ Wizard: could not replace the chat draft.", error);
+          return { success: false, reason: "write-failed" };
+        })
+        .then(sendResponse);
+      return true;
     }
   });
 }

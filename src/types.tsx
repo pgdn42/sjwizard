@@ -37,11 +37,19 @@ export interface FormData {
   };
 }
 
+/** How much of a row a module takes. */
+export type ModuleSpan = "full" | "1/2" | "1/3" | "2/3";
+
 export interface ModuleLayout {
   id: string;
   isCollapsed?: boolean;
+  /** The module's share of the row; absent means "full". */
+  span?: ModuleSpan;
+  /** Legacy px width from before spans. Kept for old docs, no longer applied. */
   width?: string | number;
   height?: string | number;
+  /** Height of the module's body in px, set by dragging its lower edge. */
+  bodyHeight?: number;
 }
 
 export interface UserSettings {
@@ -50,6 +58,14 @@ export interface UserSettings {
   layoutNames?: Record<string, string>; // User-defined names for layouts
   activeLayoutId: string;
   chatTemplateOrder?: string[]; // Per-user ordering of chat templates (template ids)
+  /** The layouts there are, in order. Absent in settings from when there were always three. */
+  layoutOrder?: string[];
+  /** What @Namn becomes. */
+  userName?: string;
+  theme?: string;
+  /** False only for someone who has not been through the first visit yet. */
+  welcomed?: boolean;
+  guideSeen?: boolean;
 }
 
 export interface CustomButton {
@@ -59,6 +75,9 @@ export interface CustomButton {
   type: "copy" | "link";
   displayType: "icon" | "text";
   template: string; // <--- CHANGED TO STRING
+  /** Shown on the huvudärende / on each underärende. Absent: as its list says. */
+  showMain?: boolean;
+  showSub?: boolean;
 }
 export interface ChatTemplateData {
   id?: string;

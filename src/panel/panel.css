@@ -1,0 +1,949 @@
+/* The panel itself. Colours come from themes.css, and only from there. */
+
+[data-theme] body {
+  margin: 0;
+  background: var(--page);
+}
+
+/* No weight of their own, so that the classes below always win. Only the
+   panel's own parts: the editor and the settings bring theirs. */
+.p-root,
+.p-screen,
+.p-menu {
+  box-sizing: border-box;
+  color: var(--ink);
+  font-family: "Inter Variable", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  font-size: 13px;
+  line-height: 1.35;
+}
+:where(.p-toolbar, .p-reminder, .p-module, .p-menu, .p-note, .p-screen) :where(*, *::before, *::after) {
+  box-sizing: border-box;
+}
+:where(.p-toolbar, .p-reminder, .p-module, .p-menu, .p-note, .p-screen) :where(button, input, select, textarea) {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+:where(.p-toolbar, .p-reminder, .p-module, .p-menu, .p-note, .p-screen) :where(button) {
+  cursor: pointer;
+}
+:where(.p-toolbar, .p-reminder, .p-module, .p-menu, .p-note, .p-screen) :where(button, input, .p-edge):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.p-root {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  padding: 4px 5px 5px;
+  overflow: hidden;
+  background: var(--page);
+}
+
+/* In a wide window the settings stand to the left, and the panel stays slim. */
+/* The same two halves as the first visit (welcome.css): their grounds run to the
+   window's edges, and their contents meet near the middle. */
+.p-page.is-wide {
+  --p-edge: max(56px, calc((100vw - 1280px) / 2));
+  --p-mid: 56px;
+  display: grid;
+  grid-template-columns: minmax(0, 46fr) minmax(0, 54fr);
+  background: var(--page);
+}
+.p-side {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-rows: 1fr auto 1fr;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  height: 100vh;
+  height: 100dvh;
+  padding: 28px var(--p-mid) 26px var(--p-edge);
+  overflow: hidden auto;
+  background: var(--cell);
+  font-family: "Inter Variable", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+.p-mark,
+.p-store {
+  margin: 0;
+}
+.p-mark {
+  color: var(--accent-ink);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 20px;
+}
+.p-store {
+  align-self: end;
+  color: var(--dim);
+  font-size: 13px;
+  line-height: 18px;
+}
+.is-wide > .p-root {
+  min-width: 0;
+  padding: 24px var(--p-edge) 24px var(--p-mid);
+}
+.is-wide > .p-root > .p-message {
+  right: var(--p-edge);
+  bottom: 24px;
+  left: var(--p-mid);
+}
+@media (max-width: 1150px) {
+  .p-page.is-wide {
+    --p-edge: 32px;
+    --p-mid: 32px;
+  }
+}
+
+.p-screen {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  height: 100vh;
+  height: 100dvh;
+  padding: 20px;
+  background: var(--page);
+  text-align: center;
+}
+.p-screen p {
+  max-width: 280px;
+  margin: 0;
+}
+.p-retry {
+  height: 28px;
+  padding: 0 14px;
+  border-radius: 5px;
+  background: var(--accent);
+  color: var(--on);
+  font-weight: 600;
+}
+
+/* --- toolbar ------------------------------------------------------------------ */
+
+/* A bar of the same make as the modules below it. */
+.p-toolbar {
+  display: flex;
+  flex: none;
+  gap: 3px;
+  align-items: center;
+  height: 32px;
+  margin-bottom: 6px;
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--head);
+}
+.p-space {
+  flex: 1 1 0;
+}
+.p-layout,
+.p-layout-name {
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 5px;
+  font-weight: 600;
+}
+.p-layouts {
+  position: relative;
+  display: flex;
+  flex: 0 1 auto;
+  min-width: 48px;
+  overflow: auto hidden;
+  scrollbar-width: none;
+}
+.p-layout {
+  flex: none;
+  white-space: nowrap;
+}
+.p-only-layout {
+  padding: 3px 5px;
+  font-weight: 600;
+  white-space: nowrap;
+  user-select: none;
+}
+.p-layout.is-on {
+  background: var(--accent);
+  color: var(--on);
+}
+.p-layout-name {
+  flex: none;
+  width: 84px;
+  background: var(--cell);
+}
+.p-word {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+.p-toolbar > .p-word {
+  gap: 5px;
+  height: 22px;
+  padding: 0 7px;
+  background: var(--sel);
+  font-size: 12px;
+  font-weight: 500;
+}
+.p-toolbar > .p-word:hover {
+  background: color-mix(in srgb, var(--sel) 80%, var(--ink));
+}
+.p-word svg {
+  flex: none;
+}
+.p-away {
+  display: grid;
+  opacity: 0.75;
+}
+.p-word.is-accent {
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+.p-dot {
+  width: 8px;
+  height: 8px;
+  border: 1px solid var(--dim);
+  border-radius: 4px;
+}
+.p-dot.is-on {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.p-tool {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 23px;
+  height: 23px;
+  border-radius: 4px;
+  color: var(--dim);
+}
+.p-tool.is-on {
+  color: var(--accent-ink);
+}
+.p-toolbar > .p-tool {
+  width: 26px;
+  height: 24px;
+  color: var(--ink);
+}
+:is(.p-layout:not(.is-on), .p-word, .p-tool):hover {
+  background: var(--sel);
+}
+
+.p-reminder {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  min-height: 26px;
+  margin-bottom: 6px;
+  padding: 1px 2px 1px 9px;
+  border-radius: 6px;
+  background: var(--sel);
+  font-size: 12px;
+}
+.p-reminder > span {
+  flex: 1 1 0;
+}
+
+/* --- modules ------------------------------------------------------------------ */
+
+/* The row heights are the grid's own doing: a row is at least what its modules'
+   min-height says, at most their content, and shares what is left of the window
+   with the others in between. Forms have no less to give, lists do. Noteringar's
+   row is flexible instead, and gets what is left after that (layout.ts). */
+.p-modules {
+  display: grid;
+  flex: 1 1 0;
+  grid-auto-rows: auto;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  align-content: start;
+  gap: 6px;
+  min-height: 0;
+  overflow: hidden auto;
+  scrollbar-width: none;
+}
+
+.p-module {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  padding: 1px;
+  border-radius: 6px;
+  background: var(--line);
+  container-type: inline-size;
+}
+.p-module.is-collapsed {
+  align-self: start;
+}
+.p-module.is-dragging {
+  z-index: 4;
+  opacity: 0.85;
+  box-shadow: 0 6px 18px var(--shadow);
+}
+.p-module.is-full {
+  position: fixed;
+  z-index: 20;
+  inset: 0;
+  border-radius: 0;
+}
+
+.p-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  min-height: 25px;
+  padding: 0 2px 0 3px;
+  border-radius: 5px 5px 0 0;
+  background: var(--head);
+  cursor: grab;
+}
+.is-collapsed > .p-head {
+  border-radius: 5px;
+}
+.is-full > .p-head {
+  cursor: default;
+}
+.p-title {
+  flex: 0 1 auto;
+  height: 24px;
+  padding: 0 4px;
+  overflow: hidden;
+  border-radius: 4px;
+  color: var(--accent-ink);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.p-tools {
+  display: flex;
+  flex: none;
+}
+.p-buttons {
+  display: flex;
+  flex: 1 1 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  min-width: 24px;
+  padding: 2px 0;
+}
+.p-search + .p-buttons {
+  flex: 0 1 auto;
+}
+.p-button {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  height: 21px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--sel);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.p-button.is-text {
+  padding: 0 6px;
+}
+.p-button svg,
+.p-item svg {
+  flex: none;
+}
+:is(.p-button, .p-mini, .p-use).is-done {
+  background: var(--accent);
+  color: var(--on);
+}
+.p-search {
+  flex: 1 1 0;
+  min-width: 40px;
+  height: 21px;
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--cell);
+  font-size: 12px;
+  cursor: text;
+}
+.p-search::placeholder {
+  color: var(--dim);
+  opacity: 1;
+}
+
+/* A third of a slim panel: the title and the tools, and the rest below them. */
+@container (max-width: 250px) {
+  .p-head {
+    flex-wrap: wrap;
+  }
+  .p-title {
+    flex: 1 1 0;
+    text-align: left;
+  }
+  .p-buttons:not(:empty),
+  .p-search {
+    flex: 1 1 100%;
+    order: 1;
+    margin-bottom: 2px;
+  }
+  .p-buttons:empty {
+    display: none;
+  }
+}
+
+.p-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 1px;
+  min-height: 0;
+  overflow: hidden auto;
+  border-radius: 0 0 5px 5px;
+  scrollbar-width: none;
+}
+
+/* The lower edge, half of it in the gap to the next module. */
+.p-edge {
+  position: absolute;
+  z-index: 2;
+  right: 0;
+  bottom: -6px;
+  left: 0;
+  height: 8px;
+  cursor: ns-resize;
+  touch-action: none;
+  user-select: none;
+}
+.p-edge::after {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  left: 6px;
+  height: 2px;
+  border-radius: 1px;
+  content: "";
+}
+.p-edge:hover::after,
+.p-edge:focus-visible::after,
+.p-edge:active::after {
+  background: var(--accent);
+}
+/* Scrolling parts cut off what hangs out below the last module. */
+.p-modules > :last-child > .p-edge {
+  bottom: 0;
+}
+
+/* --- cells -------------------------------------------------------------------- */
+
+/* Cells have one height whatever the module's: a taller module gives the rest to
+   its text area, or leaves it empty, and a shorter one scrolls. */
+.p-cells {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 1px;
+}
+.p-cells.p-area {
+  flex: 1 0 auto;
+}
+.p-cell {
+  --field: var(--cell);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  height: 33px;
+  padding: 3px 7px 1px;
+  background: var(--field);
+}
+.p-cell:focus-within {
+  z-index: 1;
+  outline: 1px solid var(--accent);
+}
+.p-cell.is-missing {
+  --field: var(--warn-bg);
+}
+.p-label {
+  overflow: hidden;
+  color: var(--dim);
+  font-size: 10.5px;
+  line-height: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.is-missing > .p-label {
+  color: var(--warn);
+}
+.p-cell :is(input, select) {
+  width: 100%;
+  height: 17px;
+  outline: none;
+}
+/* The list that drops down takes its colours from here. */
+.p-cell select {
+  width: calc(100% + 4px);
+  margin-left: -4px;
+  background: var(--field);
+  cursor: pointer;
+}
+.p-area > .p-cell {
+  height: auto;
+  min-height: 62px;
+}
+.p-cell textarea {
+  flex: 1 1 0;
+  width: 100%;
+  outline: none;
+  resize: none;
+  scrollbar-width: none;
+}
+.p-date {
+  display: flex;
+  gap: 4px;
+}
+.p-date > input:nth-child(1) {
+  flex: none;
+  width: 72px;
+}
+.p-date > input:nth-child(2) {
+  flex: 1 1 0;
+}
+/* On the label's line, where there is room, and only when it can be of use. */
+.p-calendar {
+  position: absolute;
+  top: 0;
+  right: 1px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 17px;
+  border-radius: 4px;
+  color: var(--dim);
+  opacity: 0;
+}
+.p-cell:is(:hover, :focus-within) .p-calendar {
+  opacity: 1;
+}
+.p-calendar:hover {
+  color: var(--ink);
+}
+/* Not display: none, or the calendar would have nothing to open from. */
+.p-cell .p-calendar-source {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* An underärende starts further in, on its own shade, with the same columns. */
+.p-sub {
+  display: flex;
+  flex: none;
+  gap: 1px;
+  margin-top: 1px;
+}
+.p-sub::before {
+  flex: 0 0 13px;
+  background: var(--page);
+  content: "";
+}
+.p-sub-lines {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.p-sub .p-cell {
+  --field: var(--sub);
+  height: 23px;
+  padding: 0 7px;
+}
+.p-sub .p-cell.is-missing {
+  --field: var(--warn-bg);
+}
+.p-sub-end {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 1px;
+  /* No line between the last cell and its buttons. */
+  margin-left: -1px;
+  padding: 0 2px;
+  background: var(--sub);
+}
+.p-mini {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+}
+.p-mini:not(.is-done):hover {
+  background: var(--sel);
+}
+.p-mini.is-dim {
+  color: var(--dim);
+}
+
+
+/* --- lists -------------------------------------------------------------------- */
+
+/* What the rows leave over is plain, with a line to say where the last one ends. */
+.p-list::after,
+.p-form:not(.has-area)::after {
+  flex: 1 0 0;
+  margin-top: -1px;
+  background: var(--cell);
+  box-shadow: inset 0 1px var(--line);
+  content: "";
+}
+.p-row {
+  display: grid;
+  flex: none;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 25px;
+  gap: 1px;
+  height: 24px;
+}
+.p-row.is-dragging {
+  position: relative;
+  z-index: 3;
+  opacity: 0.7;
+}
+.p-use {
+  padding: 0 8px;
+  overflow: hidden;
+  background: var(--cell);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.p-use.is-wide {
+  grid-column: 2 / -1;
+}
+.p-use:disabled {
+  cursor: default;
+}
+.p-use:not(:disabled, .is-done):hover,
+.p-module:focus-within .p-use.is-active:not(.is-done) {
+  background: var(--sel);
+}
+.p-edit {
+  display: grid;
+  place-items: center;
+  background: var(--cell);
+  color: var(--dim);
+}
+.p-edit:hover {
+  color: var(--ink);
+}
+.p-none {
+  flex: none;
+  height: 24px;
+  padding: 3px 8px;
+  background: var(--cell);
+  color: var(--dim);
+}
+
+/* --- while the editor is open ------------------------------------------------- */
+
+.p-editor {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.p-root.is-editing > .p-modules {
+  flex: 0 1 auto;
+  max-height: 50%;
+  margin-bottom: 6px;
+}
+/* Nothing on it can be used now, and the editor can use the room. */
+.is-editing > .p-toolbar {
+  display: none;
+}
+.is-editing :is(.p-head, .p-sub-end) {
+  cursor: default;
+}
+.is-editing :is(.p-head > *, .p-sub-end > *) {
+  opacity: 0.4;
+}
+/* The notes give way a little, so that more of the editor is seen. */
+.is-editing .p-area > .p-cell {
+  min-height: 42px;
+}
+.is-editing .p-calendar {
+  display: none;
+}
+.p-pick {
+  position: absolute;
+  inset: 1px;
+  border: 1px dashed var(--accent);
+  border-radius: 3px;
+  cursor: copy;
+}
+.p-pick:hover {
+  border-style: solid;
+}
+/* The date and the time are two fields in one cell. */
+.p-cell.is-date > .p-pick:first-of-type {
+  right: calc(100% - 80px);
+}
+.p-cell.is-date > .p-pick:last-of-type {
+  left: 82px;
+}
+.p-sub-name {
+  padding: 0 7px;
+  background: var(--sub);
+  color: var(--dim);
+  font-size: 10.5px;
+  line-height: 15px;
+}
+.is-example .p-cell {
+  flex-direction: row;
+  align-items: stretch;
+  gap: 2px;
+  padding: 1px;
+}
+.is-example .p-pick {
+  position: static;
+  flex: 1 1 auto;
+  padding: 0 5px;
+  overflow: hidden;
+  color: var(--dim);
+  font-size: 11px;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* --- over the panel ------------------------------------------------------------ */
+
+.p-menu {
+  position: fixed;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  width: 190px;
+  max-height: calc(100vh - 6px);
+  padding: 4px;
+  overflow: hidden auto;
+  border: 1px solid var(--lift-line);
+  border-radius: 6px;
+  background: var(--head);
+  box-shadow: 0 6px 18px var(--shadow);
+  scrollbar-width: none;
+}
+.p-item {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 4px;
+  text-align: left;
+}
+:is(.p-item, .p-width:not(.is-on)):is(:hover, :focus-visible) {
+  background: var(--sel);
+}
+.p-item.is-accent {
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+.p-item.is-warn {
+  color: var(--warn);
+}
+.p-item-name {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.p-item-hint {
+  color: var(--dim);
+  font-size: 12px;
+}
+.p-widths {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  height: 29px;
+  padding: 2px 3px 0 7px;
+}
+.p-widths:not(:first-child) {
+  margin-top: 3px;
+  border-top: 1px solid var(--line);
+}
+.p-width {
+  min-width: 26px;
+  height: 22px;
+  padding: 0 4px;
+  border-radius: 4px;
+}
+.p-width.is-on {
+  background: var(--accent);
+  color: var(--on);
+}
+
+/* Above the settings page too, where a layout is removed and Ångra is here. */
+.p-message {
+  position: absolute;
+  z-index: 45;
+  right: 5px;
+  bottom: 5px;
+  left: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  pointer-events: none;
+}
+/* The editor has its buttons at the bottom. */
+.p-root.is-editing > .p-message {
+  top: 5px;
+  bottom: auto;
+}
+.is-wide > .p-root.is-editing > .p-message {
+  top: 24px;
+}
+.p-note {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  padding: 5px 6px 5px 10px;
+  border-radius: 6px;
+  background: var(--ink);
+  box-shadow: 0 4px 16px var(--shadow);
+  color: var(--page);
+  font-weight: 500;
+  pointer-events: auto;
+}
+/* Nothing to press on it, so what lies under it can be. */
+.p-note.is-done {
+  align-items: flex-start;
+  padding: 7px 12px 7px 10px;
+  pointer-events: none;
+}
+.p-note.is-done > svg {
+  flex: none;
+  margin-top: 1px;
+}
+.p-note.is-done > span {
+  flex: none;
+}
+.p-note.is-done > .p-detail {
+  flex: 1 1 0;
+  display: -webkit-box;
+  min-width: 0;
+  max-height: 2.7em;
+  overflow: hidden;
+  font-weight: 400;
+  opacity: 0.8;
+  white-space: pre-line;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.p-note.is-bad {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+.p-note > span {
+  flex: 1 1 0;
+  overflow-wrap: anywhere;
+}
+.p-note > button {
+  flex: none;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 4px;
+  font-weight: 600;
+  text-decoration: underline;
+}
+.p-note > button:focus-visible {
+  outline-color: currentColor;
+}
+
+.p-cover {
+  position: fixed;
+  z-index: 50;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  padding: 12px;
+  overflow: auto;
+  background: var(--scrim);
+}
+.p-sheet {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 360px;
+  border: 1px solid var(--lift-line);
+  border-radius: 8px;
+  outline: none;
+  background: var(--lift);
+  box-shadow: 0 8px 28px var(--shadow);
+  color: var(--ink);
+  font-family: "Inter Variable", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+/* --- the first visit turning into the panel ------------------------------------ */
+
+/* The names are shared with the first visit's and the settings' own parts. */
+html[data-morphing] .p-side {
+  view-transition-name: sjw-side;
+}
+html[data-morphing] .p-root {
+  view-transition-name: sjw-main;
+}
+html[data-morphing] .p-module[data-module="ersattning"] {
+  view-transition-name: sjw-form;
+}
+html[data-morphing] .p-module[data-module="chat"] {
+  view-transition-name: sjw-templates;
+}
+html[data-morphing]::view-transition-group(*),
+html[data-morphing]::view-transition-old(*),
+html[data-morphing]::view-transition-new(*) {
+  animation-duration: 500ms;
+  animation-timing-function: cubic-bezier(0.3, 0, 0.15, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :is(.p-module, .p-row) {
+    transition: none !important;
+  }
+}

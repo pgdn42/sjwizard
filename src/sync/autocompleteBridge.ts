@@ -8,6 +8,7 @@
 // is bundled as a classic script, so nothing here may become a value import
 // across that boundary.
 import type { ChatTemplateData } from "../types";
+import { hasFields } from "../panel/engine";
 import type {
   ChatTemplateMirror,
   MirrorTemplate,
@@ -68,6 +69,11 @@ export async function mirrorChatTemplates(
  * the matcher normalizes again at index build - but anything that is not a
  * string is dropped, because it could never match a typed window anyway.
  *
+ * A language whose text still holds an @field is mirrored without text, and the
+ * matcher then has nothing to offer for it. The panel fills the fields in before
+ * it mirrors, but the history page saves templates without a panel behind it,
+ * and the autocomplete would type "@Namn" to a customer.
+ *
  * Exported for its unit tests; the two writers in this module are its callers.
  */
 export function toMirrorTemplate(
@@ -76,9 +82,9 @@ export function toMirrorTemplate(
   return {
     id: t.id,
     labelSE: t.labelSE ?? "",
-    contentSE: t.contentSE ?? "",
+    contentSE: finished(t.contentSE),
     labelEN: t.labelEN ?? "",
-    contentEN: t.contentEN ?? "",
+    contentEN: finished(t.contentEN),
     completeWhole: t.completeWhole ?? false,
     triggersSE: stringsOnly(t.triggersSE),
     triggersEN: stringsOnly(t.triggersEN),
@@ -156,6 +162,9 @@ function storedTemplates(payload: unknown): MirrorTemplate[] {
   const candidate = payload as Partial<ChatTemplateMirror>;
   return Array.isArray(candidate.templates) ? candidate.templates : [];
 }
+
+const finished = (content: string | undefined): string =>
+  content && !hasFields(content) ? content : "";
 
 /** A trigger list off a Firestore doc: the strings in it, and nothing else. */
 function stringsOnly(value: unknown): string[] {

@@ -6,13 +6,16 @@ import type {
   ChatHistoryConversation,
   ChatHistoryMessage,
 } from "../content/capture/types";
+import type { Session, TemplateDraft } from "../panel/ports";
+import type { ListModuleId } from "../panel/fields";
 import type { HistorySnapshot } from "./storage";
 
 // The page end to end, from the strip's Save to the strip without that card:
-// the real modal and the real miner, with Firebase, Firestore and storage
+// the real modal and the real miner, with the panel's storage and the history's
 // swapped for stand-ins. What is pinned is that a suggestion the agent edits
-// before saving still leaves the strip - and that what the page remembers
-// about it is a hash, never the line.
+// before saving still leaves the strip - that what the page remembers about it
+// is a hash, never the line - and that the template goes where the panel keeps
+// its own, and nowhere else.
 
 const LINE = "Tack Anna, jag har nu bokat om din resa till 14:05.";
 const GENERALIZED = "Jag har nu bokat om din resa.";
@@ -49,19 +52,13 @@ vi.mock("./storage", () => ({
   subscribe: () => () => {},
   rememberPromoted: (...args: unknown[]) => rememberPromoted(...args),
 }));
-vi.mock("../services/firebase", () => ({ auth: {} }));
-vi.mock("firebase/auth", () => ({
-  onAuthStateChanged: (_auth: unknown, callback: (user: { uid: string }) => void) => {
-    callback({ uid: "u1" });
-    return () => {};
-  },
+// The modal can write to Firestore by itself. From this page it must not.
+const firestore = vi.hoisted(() => ({
+  addDocument: vi.fn(),
+  updateDocument: vi.fn(),
+  deleteDocument: vi.fn(),
 }));
-const addDocument = vi.fn<(...args: unknown[]) => Promise<string>>(async () => "new-id");
-vi.mock("../services/firestoreService", () => ({
-  addDocument: (...args: unknown[]) => addDocument(...args),
-  updateDocument: vi.fn(async () => {}),
-  deleteDocument: vi.fn(async () => {}),
-}));
+vi.mock("../services/firestoreService", () => firestore);
 vi.mock("../sync/autocompleteBridge", () => ({
   upsertTemplateInMirror: vi.fn(async () => {}),
 }));
@@ -76,20 +73,32 @@ import { normalizeKey } from "./mining";
 let root: Root | null = null;
 let host: HTMLDivElement | null = null;
 
+const addTemplate = vi.fn<(list: ListModuleId, template: TemplateDraft) => Promise<string>>();
+let tellSession: (session: Session | null) => void;
+const backend = {
+  watchSession: (onSession: (session: Session | null) => void) => {
+    tellSession = onSession;
+    return () => {};
+  },
+  addTemplate,
+};
+const signedInAs = (uid: string) => act(async () => tellSession({ uid, email: null }));
+
 beforeEach(async () => {
   rememberPromoted.mockClear();
-  addDocument.mockReset();
-  addDocument.mockImplementation(async () => "new-id");
+  addTemplate.mockReset();
+  addTemplate.mockImplementation(async () => "new-id");
   vi.stubGlobal("alert", vi.fn());
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
   await act(async () => {
-    root!.render(createElement(HistoryApp));
+    root!.render(createElement(HistoryApp, { backend }));
   });
 });
 
 afterEach(() => {
+  expect(firestore.addDocument).not.toHaveBeenCalled();
   act(() => root?.unmount());
   host?.remove();
   document.body.innerHTML = "";
@@ -130,13 +139,42 @@ async function promoteGeneralized(opener: Element) {
   await click(save);
 }
 
+const saveButtons = () =>
+  [...document.querySelectorAll<HTMLButtonElement>("button")].filter(
+    (b) => b.matches(".suggestion__save") || b.textContent === "Save as template"
+  );
+
+describe("HistoryApp: whose template it is", () => {
+  it("cannot save before that is known, and can afterwards", async () => {
+    expect(saveButtons().length).toBeGreaterThan(1);
+    expect(saveButtons().every((b) => b.disabled)).toBe(true);
+    expect(saveButtons()[0].title).toMatch(/checking/i);
+
+    await signedInAs("u1");
+
+    expect(saveButtons().every((b) => !b.disabled)).toBe(true);
+  });
+
+  it.each(["u1", "local"])("saves a chat template for the panel's user, %s", async (uid) => {
+    await signedInAs(uid);
+
+    await promoteGeneralized(document.querySelector(".suggestion__save")!);
+
+    expect(addTemplate.mock.calls).toEqual([
+      ["chat", expect.objectContaining({ labelSE: "Ombokad", contentSE: GENERALIZED, ownerId: uid })],
+    ]);
+  });
+});
+
 describe("HistoryApp: a promoted suggestion leaves the strip", () => {
+  beforeEach(() => signedInAs("u1"));
+
   it("clears the card as soon as an edited promotion saves", async () => {
     expect(strip()).not.toBeNull();
 
     await promoteGeneralized(document.querySelector(".suggestion__save")!);
 
-    expect(addDocument).toHaveBeenCalledTimes(1);
+    expect(addTemplate).toHaveBeenCalledTimes(1);
     expect(strip()).toBeNull();
   });
 
@@ -160,7 +198,7 @@ describe("HistoryApp: a promoted suggestion leaves the strip", () => {
   });
 
   it("keeps the card when the save fails", async () => {
-    addDocument.mockRejectedValueOnce(new Error("offline"));
+    addTemplate.mockRejectedValueOnce(new Error("full"));
     vi.spyOn(console, "error").mockImplementation(() => {});
 
     await promoteGeneralized(document.querySelector(".suggestion__save")!);

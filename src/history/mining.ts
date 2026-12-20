@@ -36,7 +36,7 @@ import type {
 } from "../content/capture/types";
 import type { ChatTemplateMirror } from "../content/autocomplete/types";
 import type { ChatTemplateData } from "../types";
-import { guessLineLang } from "./lineLang";
+import { guessLineLang } from "../utils/lineLang";
 
 /**
  * Senders that arrive on our side of the transcript and are not an agent

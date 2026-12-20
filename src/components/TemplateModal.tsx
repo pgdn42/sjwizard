@@ -1,5 +1,5 @@
-// src/components/TemplateModal.tsx
 import { useState, useEffect, useRef, useMemo } from "react";
+import { createPortal } from "react-dom";
 import { 
   addDocument, 
   updateDocument, 
@@ -230,9 +230,8 @@ export function TemplateModal({
   if (!isOpen) return null;
   const isOwner = templateToEdit ? templateToEdit.ownerId === userId : true;
 
-  return (
-    <>
-      <div className="modal-overlay" onClick={onClose}>
+  return createPortal(
+    <div className="modal-overlay" onClick={onClose}>
         <div className="modal-content" onClick={(e) => e.stopPropagation()} style={{maxWidth: '500px'}}>
           <h2>{templateToEdit ? "Edit Template" : "New Template"}</h2>
           <div className="modal-form" style={{ gap: '15px' }}>
@@ -319,7 +318,7 @@ export function TemplateModal({
             <button onClick={onClose}>Cancel</button>
           </div>
         </div>
-      </div>
-    </>
-  );
+      </div>,
+      document.body
+    );
 }

@@ -2,7 +2,7 @@
 // whichever one is selected, read as a transcript.
 //
 // All the state there is lives here - the storage snapshot, the selected
-// conversation, who is signed in and whichever line is being promoted - and
+// conversation, whose templates they are and whichever line is being promoted - and
 // every rule about what those turn into on screen lives in view.ts and
 // mining.ts. The components below are given what to draw and draw it. The page
 // holds a whole shift's transcripts at most, so a storage change swaps the
@@ -12,7 +12,8 @@
 // title, and under it the strip of lines this shift kept retyping.
 //
 // Promotion runs through the panel's own template modal, rendered here as it
-// is - same validation, same save, same write to the autocomplete mirror. That
+// is - same validation, same write to the autocomplete mirror - and the template
+// goes where the panel keeps its own: the account, or this browser. That
 // mirror is also what mining reads to decide a line is already a template, so
 // a suggestion saved as it was offered clears itself off the strip through
 // storage. A suggestion the agent generalized first - the name taken out, the
@@ -21,9 +22,8 @@
 // hashes, in this browser only.
 
 import { useEffect, useMemo, useState } from "react";
-import { onAuthStateChanged } from "firebase/auth";
-import { auth } from "../services/firebase";
 import { ChatTemplateModal } from "../components/ChatTemplateModal";
+import type { Backend } from "../panel/ports";
 import type { ChatTemplateData } from "../types";
 import type { ChatLang } from "../content/capture/types";
 import { ConversationList } from "./ConversationList";
@@ -47,25 +47,25 @@ interface Promotion {
   keys: string[];
 }
 
-/** Signing in happens in the panel; there is nowhere to do it from here. */
-const SIGNED_OUT_HINT = "Open the SJ Wizard panel to sign in";
-
 /**
- * Firebase takes a moment to say who is signed in, and until it has, nobody is
- * signed out - they are unknown. Saying "open the panel to sign in" to an agent
- * who is signed in, for the second the page takes to find out, is a lie the
- * page would rather not tell.
+ * It takes a moment to know who is signed in, and until then there is nowhere
+ * to save. After that there always is: signed out, the template waits in this
+ * browser.
  */
 const CHECKING_HINT = "Checking sign-in…";
 
-function HistoryApp() {
+interface HistoryAppProps {
+  /** The panel's storage. Must keep its identity between renders. */
+  backend: Pick<Backend, "watchSession" | "addTemplate">;
+}
+
+function HistoryApp({ backend }: HistoryAppProps) {
   // Null until the first read comes back - which is not the same as an empty
   // history, and must not flash the empty state on the way to a full one.
   const [snapshot, setSnapshot] = useState<HistorySnapshot | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
-  // Three states, not two: a uid, `null` for resolved-signed-out, and
-  // `undefined` for the moment before the first auth callback lands.
-  const [userId, setUserId] = useState<string | null | undefined>(undefined);
+  // Null for the moment before the first session arrives.
+  const [userId, setUserId] = useState<string | null>(null);
   // The line being promoted. Null is closed.
   const [promotion, setPromotion] = useState<Promotion | null>(null);
   // Hashes of the suggestion keys promoted from this tab. Storage has them too,
@@ -95,21 +95,12 @@ function HistoryApp() {
     };
   }, []);
 
-  // Reading the transcripts needs no account. Writing a template does, and the
-  // sign-in itself lives in the panel - so the page watches the same auth the
-  // panel watches, and does nothing about a signed-out one but say so.
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (user) => {
-      setUserId(user ? user.uid : null);
-    });
-    return () => unsubscribe();
-  }, []);
-
-  // Signing out with the modal open leaves a prefill nobody can save - and the
-  // modal itself is already gone, because it needs a uid to render.
-  useEffect(() => {
-    if (userId === null) setPromotion(null);
-  }, [userId]);
+  // Reading the transcripts needs nobody. Writing a template needs an owner,
+  // and it is the same one as in the panel.
+  useEffect(
+    () => backend.watchSession((session) => setUserId(session?.uid ?? null)),
+    [backend]
+  );
 
   const conversations = useMemo(
     () =>
@@ -132,14 +123,8 @@ function HistoryApp() {
     return mineSuggestions(snapshot.history, snapshot.mirror, promoted);
   }, [snapshot, promotedHere]);
 
-  // Undefined is what leaves the save buttons alone; both other states disable
-  // them, and only one of them blames the agent for it.
-  const blockedReason =
-    userId === null
-      ? SIGNED_OUT_HINT
-      : userId === undefined
-        ? CHECKING_HINT
-        : undefined;
+  // Undefined is what leaves the save buttons alone.
+  const blockedReason = userId === null ? CHECKING_HINT : undefined;
 
   // Whether the line came off the strip or out of a bubble, if it is a wording
   // of a card on the strip then saving it is taking that card - so the keys are
@@ -227,6 +212,7 @@ function HistoryApp() {
           onSaved={() => silence(promotion.keys)}
           templateToEdit={promotion.template}
           userId={userId}
+          createTemplate={(template) => backend.addTemplate("chat", template)}
         />
       )}
     </div>

@@ -11,7 +11,6 @@ interface NotesProps {
     merkostnader: any;
     templates: any;
     notes: any;
-    train: any;
   };
   onChange: (field: string, value: string) => void;
   onClear: () => void;

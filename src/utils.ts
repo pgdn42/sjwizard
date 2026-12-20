@@ -15,26 +15,32 @@ export function replaceTemplateVariables(
 export function buildStringFromTemplate(
   template: string,
   formData: FormData,
-  contextData: any = null
+  contextData: any = null,
+  contextType?: "ersattning" | "merkostnader"
 ): string {
   if (!template || typeof template !== "string") return "";
 
   let result = template;
 
   // 1. HANDLE CONDITIONAL BLOCKS (IF/ELSE)
-  // Syntax: {{#if_has_subcases}} ... {{else}} ... {{/if}}
-  const hasSubCases = 
-    (formData.ersattning?.subCases?.length > 0) || 
-    (formData.merkostnader?.subCases?.length > 0);
+  const hasErsattningSubCases = formData.ersattning?.subCases?.length > 0;
+  const hasMerkostnaderSubCases = formData.merkostnader?.subCases?.length > 0;
 
+  // Legacy fallback
+  const hasSubCases = hasErsattningSubCases || hasMerkostnaderSubCases;
   const ifRegex = /{{#if_has_subcases}}([\s\S]*?)(?:{{else}}([\s\S]*?))?{{\/if}}/g;
+  result = result.replace(ifRegex, (_: string, rawIf: string, rawElse: string | undefined) => {
+    return hasSubCases ? (rawIf ? rawIf.replace(/^\n+|\n+$/g, "") : "") : (rawElse ? rawElse.replace(/^\n+|\n+$/g, "") : "");
+  });
 
-  result = result.replace(ifRegex, (_: string, rawIfContent: string, rawElseContent: string | undefined) => {
-    // TRIM FIX: Remove leading/trailing newlines from the blocks so the tags themselves don't add gaps
-    const ifContent = rawIfContent ? rawIfContent.replace(/^\n+|\n+$/g, "") : "";
-    const elseContent = rawElseContent ? rawElseContent.replace(/^\n+|\n+$/g, "") : "";
-    
-    return hasSubCases ? ifContent : elseContent;
+  const ifErsRegex = /{{#if_has_ersattning_subcases}}([\s\S]*?)(?:{{else}}([\s\S]*?))?{{\/if}}/g;
+  result = result.replace(ifErsRegex, (_: string, rawIf: string, rawElse: string | undefined) => {
+    return hasErsattningSubCases ? (rawIf ? rawIf.replace(/^\n+|\n+$/g, "") : "") : (rawElse ? rawElse.replace(/^\n+|\n+$/g, "") : "");
+  });
+
+  const ifMerkRegex = /{{#if_has_merkostnader_subcases}}([\s\S]*?)(?:{{else}}([\s\S]*?))?{{\/if}}/g;
+  result = result.replace(ifMerkRegex, (_: string, rawIf: string, rawElse: string | undefined) => {
+    return hasMerkostnaderSubCases ? (rawIf ? rawIf.replace(/^\n+|\n+$/g, "") : "") : (rawElse ? rawElse.replace(/^\n+|\n+$/g, "") : "");
   });
 
   // 2. HANDLE LOOPS
@@ -48,130 +54,86 @@ export function buildStringFromTemplate(
     
     result = result.replace(regex, (_: string, rawInnerContent: string) => {
       if (!source || !Array.isArray(source) || source.length === 0) return "";
-      
-      // TRIM FIX: Remove newlines immediately inside the loop tags
       const innerContent = rawInnerContent.replace(/^\n+|\n+$/g, "");
 
-      return source
-        .map((item) => {
-          return innerContent.replace(/{([a-zA-Z0-9_.]+)}/g, (__: string, key: string) => {
-             // Handle special virtual date fields for ersattning items
-             if (tag === "ersattning") {
-               if (key === "underarende.ersattning.departureDateWithTime" || key === "departureDateWithTime") {
-                 const dateValue = (item as any).departureDate;
-                 return dateValue ? String(dateValue).replace("T", " ") : "";
-               }
-               if (key === "underarende.ersattning.departureDate" || key === "departureDate") {
-                 const dateValue = (item as any).departureDate;
-                 return dateValue ? String(dateValue).split("T")[0] : "";
-               }
-             }
-             
-             // A. Check for explicit "underarende.TAG." prefix
-             const loopPrefix = `underarende.${tag}.`;
-             if (key.startsWith(loopPrefix)) {
-                const itemKey = key.replace(loopPrefix, "");
-                if (item && itemKey in item) {
-                    return String(item[itemKey as keyof typeof item] || "");
-                }
-             }
+      return source.map((item) => {
+        return innerContent.replace(/{([a-zA-Z0-9_.]+)}/g, (__: string, key: string) => {
+          if (tag === "ersattning") {
+            if (key === "underarende.ersattning.departureDateWithTime" || key === "departureDateWithTime" || key === "subcase.departureDateWithTime") {
+              const dateValue = (item as any).departureDate;
+              return dateValue ? String(dateValue).replace("T", " ") : "";
+            }
+            if (key === "underarende.ersattning.departureDate" || key === "departureDate" || key === "subcase.departureDate") {
+              const dateValue = (item as any).departureDate;
+              return dateValue ? String(dateValue).split("T")[0] : "";
+            }
+          }
+          
+          const loopPrefixLegacy = `underarende.${tag}.`;
+          const loopPrefixNew = `subcase.`;
+          
+          if (key.startsWith(loopPrefixLegacy)) {
+             const itemKey = key.replace(loopPrefixLegacy, "");
+             if (item && itemKey in item) return String(item[itemKey as keyof typeof item] || "");
+          }
+          if (key.startsWith(loopPrefixNew)) {
+             const itemKey = key.replace(loopPrefixNew, "");
+             if (item && itemKey in item) return String(item[itemKey as keyof typeof item] || "");
+          }
 
-             // B. Fallback for short syntax inside loop (e.g. {decision})
-             if (item && key in item) {
-                 return String(item[key as keyof typeof item] || "");
-             }
-
-             // C. Fallback to global data
-             return getNestedValue(formData, key);
-          });
-        })
-        .join("\n"); // Join items with a single newline
+          if (item && key in item) return String(item[key as keyof typeof item] || "");
+          return getNestedValue(formData, key);
+        });
+      }).join("\n");
     });
   });
 
   // 3. HANDLE VARIABLES (Context Aware)
   result = result.replace(/{([a-zA-Z0-9_.]+)}/g, (_: string, key: string) => {
-    let value = "";
-    
-    // Handle special date formatting cases FIRST (before normal variable resolution)
-    // These are virtual fields that transform departureDate
-    if (key === "ersattning.departureDateWithTime" || key === "underarende.ersattning.departureDateWithTime" || key === "departureDateWithTime") {
-      // Get the actual departureDate value
+    // Date virtual fields
+    if (key.endsWith(".departureDateWithTime") || key === "departureDateWithTime") {
       let dateValue = contextData?.departureDate;
-      
-      // If no contextData, try to get from first subcase for underarende references
-      if (!dateValue && key === "underarende.ersattning.departureDateWithTime") {
+      if (!dateValue && key.startsWith("underarende.ersattning.")) {
         dateValue = formData.ersattning?.subCases?.[0]?.departureDate;
       }
-      
-      // Fallback to main case
-      if (!dateValue) {
-        dateValue = getNestedValue(formData, "ersattning.departureDate");
-      }
-      
-      // Replace T with space: "2025-08-17T20:12" -> "2025-08-17 20:12"
+      if (!dateValue) dateValue = getNestedValue(formData, "ersattning.departureDate");
       return dateValue ? String(dateValue).replace("T", " ") : "";
     }
     
-    if (key === "ersattning.departureDate" || key === "underarende.ersattning.departureDate") {
-      // Get the actual departureDate value
+    if (key.endsWith(".departureDate") || key === "departureDate") {
       let dateValue = contextData?.departureDate;
-      
-      // If no contextData, try to get from first subcase for underarende references
-      if (!dateValue && key === "underarende.ersattning.departureDate") {
+      if (!dateValue && key.startsWith("underarende.ersattning.")) {
         dateValue = formData.ersattning?.subCases?.[0]?.departureDate;
       }
-      
-      // Fallback to main case
-      if (!dateValue) {
-        dateValue = getNestedValue(formData, "ersattning.departureDate");
-      }
-      
-      // Extract just the date part: "2025-08-17T20:12" -> "2025-08-17"
+      if (!dateValue) dateValue = getNestedValue(formData, "ersattning.departureDate");
       return dateValue ? String(dateValue).split("T")[0] : "";
     }
     
-    // Handle underarende.* prefixes when contextData is provided (for sub-case buttons)
-    if (contextData) {
-      // Check if the key uses underarende.ersattning.* or underarende.merkostnader.* prefix
-      if (key.startsWith("underarende.ersattning.")) {
-        const fieldName = key.replace("underarende.ersattning.", "");
-        if (fieldName in contextData) {
-          value = String(contextData[fieldName] || "");
-        }
-      } else if (key.startsWith("underarende.merkostnader.")) {
-        const fieldName = key.replace("underarende.merkostnader.", "");
-        if (fieldName in contextData) {
-          value = String(contextData[fieldName] || "");
-        }
+    // Context mapping
+    if (contextData && contextType) {
+      if (key.startsWith("subcase.")) {
+        const fieldName = key.replace("subcase.", "");
+        if (fieldName in contextData) return String(contextData[fieldName] || "");
+      } else if (key.startsWith(`underarende.${contextType}.`)) {
+        const fieldName = key.replace(`underarende.${contextType}.`, "");
+        if (fieldName in contextData) return String(contextData[fieldName] || "");
       } else if (key in contextData) {
-        // Direct field access without underarende prefix
-        value = String(contextData[key] || "");
-      } else {
-        value = getNestedValue(formData, key);
-      }
-    } else {
-      // No contextData - check if this is an underarende reference
-      if (key.startsWith("underarende.ersattning.")) {
-        const fieldName = key.replace("underarende.ersattning.", "");
-        // Try to get from first subcase
-        const firstSubCase = formData.ersattning?.subCases?.[0];
-        if (firstSubCase && fieldName in firstSubCase) {
-          value = String((firstSubCase as any)[fieldName] || "");
-        }
-      } else if (key.startsWith("underarende.merkostnader.")) {
-        const fieldName = key.replace("underarende.merkostnader.", "");
-        // Try to get from first subcase
-        const firstSubCase = formData.merkostnader?.subCases?.[0];
-        if (firstSubCase && fieldName in firstSubCase) {
-          value = String((firstSubCase as any)[fieldName] || "");
-        }
-      } else {
-        value = getNestedValue(formData, key);
+        return String(contextData[key] || "");
       }
     }
-    
-    return value;
+
+    // Fallback if no contextData provided (e.g. main form button reading a subcase field)
+    if (key.startsWith("underarende.ersattning.") || (key.startsWith("subcase.") && contextType === "ersattning")) {
+      const fieldName = key.replace(/^(underarende\.ersattning\.|subcase\.)/, "");
+      const firstSubCase = formData.ersattning?.subCases?.[0];
+      if (firstSubCase && fieldName in firstSubCase) return String((firstSubCase as any)[fieldName] || "");
+    } else if (key.startsWith("underarende.merkostnader.") || (key.startsWith("subcase.") && contextType === "merkostnader")) {
+      const fieldName = key.replace(/^(underarende\.merkostnader\.|subcase\.)/, "");
+      const firstSubCase = formData.merkostnader?.subCases?.[0];
+      if (firstSubCase && fieldName in firstSubCase) return String((firstSubCase as any)[fieldName] || "");
+    }
+
+    return getNestedValue(formData, key);
   });
 
   return result;

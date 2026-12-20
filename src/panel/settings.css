@@ -1,0 +1,480 @@
+/* The same ground as the left half of the first visit, which turns into this.
+   What belongs together is on one sheet, with a line between its parts. */
+.t-page {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  max-height: 100vh;
+  max-height: 100dvh;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+  background: var(--cell);
+  color: var(--ink);
+  font-family: "Inter Variable", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+/* Beside the panel the half around it has the edges and the scrolling. */
+.p-side > .t-page {
+  height: auto;
+  max-height: none;
+  overflow: visible;
+}
+
+.t-page .t-heading {
+  margin-bottom: 18px;
+  font-size: 30px;
+  font-weight: 650;
+  line-height: 1.15;
+  letter-spacing: -0.022em;
+}
+
+.t-page.is-over {
+  position: fixed;
+  z-index: 40;
+  inset: 0;
+}
+
+.t-page *,
+.t-page *::before,
+.t-page *::after {
+  box-sizing: border-box;
+}
+
+.t-page :where(h1, h2, p, ul) {
+  margin: 0;
+  padding: 0;
+}
+
+.t-page :where(input, button) {
+  font: inherit;
+}
+
+.t-page :is(button, a, .t-input):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.t-top {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  height: 42px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--line);
+  background: var(--head);
+}
+
+.t-top h1 {
+  grid-column: 2;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.t-back {
+  justify-self: start;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 10px 0 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--accent-ink);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.t-back:hover {
+  background: var(--sel);
+}
+
+.t-back svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2;
+}
+
+.t-contents {
+  --t-mini-height: 72px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  container-type: inline-size;
+}
+
+.is-over .t-contents {
+  max-width: 620px;
+  margin: 0 auto;
+  padding: 12px 12px 14px;
+}
+
+.t-group {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--page);
+}
+
+.t-section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 13px 16px 15px;
+}
+
+.t-section + .t-section {
+  border-top: 1px solid var(--line);
+}
+
+.t-section-body {
+  min-width: 0;
+}
+
+.t-page h2 {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+/* With room for it, what things are called stands in a column of its own. */
+@container (min-width: 480px) {
+  .t-section {
+    grid-template-columns: 112px minmax(0, 1fr);
+    gap: 16px;
+    padding: 15px 18px 16px;
+  }
+}
+
+.t-contents > .t-slim {
+  background: var(--page);
+}
+
+.t-text {
+  color: var(--dim);
+  font-size: 13.5px;
+  line-height: 19px;
+  text-wrap: pretty;
+}
+
+.t-input {
+  display: block;
+  width: 100%;
+  height: 36px;
+  padding: 0 11px;
+  border: 1px solid var(--dim);
+  border-radius: 6px;
+  background: var(--cell);
+  color: var(--ink);
+}
+
+.t-input-name {
+  height: 44px;
+  padding: 0 14px;
+  border-radius: 8px;
+  font-size: 17px;
+  font-weight: 500;
+}
+
+.t-sample {
+  margin-top: 10px;
+  padding-left: 11px;
+  border-left: 2px solid var(--accent);
+  font-size: 13.5px;
+}
+
+.t-layouts {
+  display: grid;
+  gap: 6px;
+  list-style: none;
+}
+
+.t-layout {
+  display: flex;
+  gap: 4px;
+}
+
+.t-remove {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 32px;
+  height: 36px;
+  margin-right: -8px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dim);
+  cursor: pointer;
+}
+
+.t-remove:hover {
+  background: var(--sel);
+  color: var(--ink);
+}
+
+/* --- buttons --- */
+
+.t-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.t-row-end {
+  justify-content: flex-end;
+}
+
+.t-text + .t-row {
+  margin-top: 10px;
+}
+
+.t-button,
+.t-main,
+.t-plain {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  height: 34px;
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--ink);
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.t-button {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--sel));
+  background: var(--sel);
+}
+
+.t-button:hover {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+.t-main {
+  padding: 0 20px;
+  background: var(--accent);
+  color: var(--on);
+  font-weight: 600;
+}
+
+.t-main:hover {
+  background: color-mix(in srgb, var(--accent) 88%, var(--ink));
+}
+
+.t-plain {
+  background: transparent;
+}
+
+.t-plain:hover {
+  background: var(--sel);
+}
+
+.t-page button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.t-action {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.t-action .t-text {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* --- where things are kept --- */
+
+.t-choices {
+  display: grid;
+  gap: 6px;
+}
+
+.t-choice {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--cell);
+}
+
+.t-choice[data-on] {
+  border-color: var(--accent);
+  background: var(--sel);
+}
+
+.t-choice > button {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  padding: 6px 12px 7px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.t-page .t-choice > button:focus-visible {
+  outline-offset: -2px;
+}
+
+.t-choice strong,
+.t-choice small {
+  display: block;
+}
+
+.t-choice strong {
+  font-weight: 600;
+}
+
+.t-choice small {
+  color: var(--dim);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.t-choice[data-on] small {
+  color: var(--ink);
+}
+
+.t-dot {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  border: 1.5px solid var(--dim);
+  border-radius: 50%;
+  background: var(--cell);
+}
+
+.t-choice[data-on] .t-dot {
+  border: 5px solid var(--accent);
+  background: var(--on);
+}
+
+/* In line with the words above, past the dot. */
+.t-account,
+.t-waiting {
+  padding-left: 39px;
+}
+
+.t-account {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding-right: 5px;
+  padding-bottom: 5px;
+}
+
+.t-email {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.t-out {
+  flex-shrink: 0;
+  color: var(--warn);
+  font-weight: 500;
+}
+
+.t-account button {
+  height: 30px;
+  margin-left: auto;
+}
+
+.t-account .t-plain:hover {
+  background: var(--cell);
+}
+
+/* On the tint of the choice in use, the tint would not show. */
+.t-account .t-button {
+  border-color: var(--accent);
+  background: var(--cell);
+}
+
+.t-waiting {
+  padding-right: 12px;
+  padding-bottom: 8px;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+/* --- the backup's question, and what came of things --- */
+
+.t-question {
+  outline: none;
+}
+
+.t-question ul {
+  padding-bottom: 12px;
+  list-style: none;
+}
+
+.t-question li {
+  padding: 2px 0;
+}
+
+.t-status:not(:empty) {
+  padding-top: 9px;
+}
+
+.t-status[data-bad] {
+  color: var(--warn);
+}
+
+.t-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 24px;
+  color: var(--dim);
+  font-size: 12.5px;
+  line-height: 18px;
+}
+
+.t-footer a {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-left: auto;
+  border-radius: 6px;
+  color: var(--dim);
+}
+
+.t-footer a:hover {
+  color: var(--ink);
+}
+
+.t-footer svg {
+  width: 16px;
+  height: 16px;
+  fill: currentColor;
+}

@@ -1,0 +1,672 @@
+/* The page scrolls by itself, whatever it is put inside. */
+.w-page {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+  background: var(--cell);
+  color: var(--ink);
+  font-family: "Inter Variable", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.w-page *,
+.w-page *::before,
+.w-page *::after {
+  box-sizing: border-box;
+}
+
+.w-page :where(h1, p, figure, dl, dd, dt) {
+  margin: 0;
+}
+
+.w-page :where(input, select, button) {
+  font: inherit;
+}
+
+/* --- one column --------------------------------------------------------------- */
+
+.w-grid {
+  --w-side: max(20px, calc((100vw - 560px) / 2));
+  display: grid;
+  min-height: 100%;
+  align-content: start;
+}
+
+/* In one column the left half has no box of its own, and the demonstrations
+   come between its parts. */
+.w-side {
+  display: contents;
+}
+
+.w-show {
+  order: 1;
+}
+
+.w-finish,
+.w-store {
+  order: 2;
+}
+
+.w-mark,
+.w-intro,
+.w-finish,
+.w-store {
+  padding-inline: var(--w-side);
+}
+
+.w-mark {
+  padding-top: 18px;
+  color: var(--accent-ink);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.w-intro {
+  padding-top: 26px;
+  padding-bottom: 26px;
+}
+
+.w-intro h1 {
+  color: var(--ink);
+  font-size: 31px;
+  font-weight: 650;
+  line-height: 1.12;
+  letter-spacing: -0.022em;
+  text-wrap: balance;
+}
+
+.w-lead {
+  max-width: 44ch;
+  padding-top: 10px;
+  color: var(--dim);
+  font-size: 15.5px;
+  line-height: 23px;
+  text-wrap: pretty;
+}
+
+.w-name {
+  margin-top: 24px;
+}
+
+.w-question {
+  display: block;
+  padding-bottom: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.w-field {
+  position: relative;
+  display: block;
+}
+
+.w-field input {
+  display: block;
+  width: 100%;
+  height: 54px;
+  padding: 0 16px;
+  border: 1px solid var(--dim);
+  border-radius: 8px;
+  background: var(--cell);
+  color: var(--ink);
+  font-size: 22px;
+  font-weight: 500;
+}
+
+.w-field input::placeholder {
+  color: var(--dim);
+  opacity: 1;
+}
+
+.w-field input:focus {
+  border-color: var(--accent);
+  outline: 2px solid var(--accent);
+  outline-offset: 0;
+}
+
+.w-field input[aria-invalid] {
+  border-color: var(--warn);
+  outline: 2px solid var(--warn);
+}
+
+/* In the gap below the field, so that nothing moves when it comes. */
+.w-hint {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 0;
+  color: var(--warn);
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 18px;
+}
+
+/* Only the caret shows: it stands where the typed name ends. */
+.w-ghost {
+  position: absolute;
+  inset: 1px;
+  display: flex;
+  align-items: center;
+  padding: 0 16px;
+  overflow: hidden;
+  color: transparent;
+  font-size: 22px;
+  font-weight: 500;
+  white-space: pre;
+  pointer-events: none;
+}
+
+.w-ghost::after {
+  content: "";
+  flex-shrink: 0;
+  width: 2px;
+  height: 26px;
+  margin-left: 1px;
+  background: var(--accent);
+  animation: w-blink 1.1s steps(1) infinite;
+}
+
+@keyframes w-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+/* --- the demonstrations --- */
+
+.w-show {
+  padding: 24px var(--w-side) 28px;
+  background: var(--page);
+}
+
+.w-demos {
+  display: grid;
+  gap: 28px;
+}
+
+.w-demo {
+  min-width: 0;
+}
+
+.w-caption {
+  padding-bottom: 9px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.w-sheet {
+  display: grid;
+  gap: 1px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--line);
+}
+
+.w-tag {
+  display: block;
+  padding-bottom: 3px;
+  color: var(--dim);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.w-greeting {
+  padding: 13px 16px 15px;
+  background: var(--cell);
+}
+
+/* Room for two lines from the start, or the page would jump as a name grows. */
+.w-greeting p {
+  min-height: 58px;
+  font-size: 21px;
+  font-weight: 500;
+  line-height: 29px;
+  letter-spacing: -0.012em;
+}
+
+.w-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+}
+
+.w-pair > div {
+  padding: 10px 16px 12px;
+  background: var(--cell);
+}
+
+.w-pair p {
+  min-height: 60px;
+}
+
+/* Waiting for a name is not a mistake. */
+.w-templates .t-value-gap {
+  background: var(--sel);
+  color: var(--dim);
+}
+
+.w-head {
+  padding: 5px 10px;
+  background: var(--head);
+  color: var(--accent-ink);
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 18px;
+}
+
+.w-cells {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1px;
+}
+
+.w-cell {
+  flex: 1 1 78px;
+  min-width: 0;
+  padding: 5px 10px 4px;
+  background: var(--cell);
+}
+
+.w-cell:is([data-cell="caseNumber"], [data-cell="departureDate"]) {
+  flex-basis: 108px;
+}
+
+.w-cell[data-gap] {
+  background: var(--warn-bg);
+}
+
+.w-cell > span {
+  display: block;
+  overflow: hidden;
+  color: var(--dim);
+  font-size: 11.5px;
+  line-height: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.w-cell[data-gap] > span {
+  color: var(--warn);
+}
+
+.w-cell :is(input, select) {
+  display: block;
+  width: 100%;
+  height: 21px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 14px;
+}
+
+/* The text of a select starts a few pixels in. */
+.w-cell select {
+  margin-left: -4px;
+}
+
+.w-cell option {
+  background: var(--cell);
+  color: var(--ink);
+}
+
+.w-cell :is(input, select):focus {
+  outline: none;
+}
+
+.w-cell:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.w-results {
+  display: grid;
+  gap: 1px;
+}
+
+.w-results > div {
+  display: grid;
+  grid-template-columns: 102px minmax(0, 1fr);
+  gap: 10px;
+  padding: 11px 16px 12px 10px;
+  background: var(--cell);
+}
+
+.w-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 4px;
+  background: var(--sel);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+
+.w-pill:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.w-pill:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.w-link {
+  display: block;
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--dim);
+  text-underline-offset: 3px;
+}
+
+.w-link:hover {
+  color: inherit;
+  text-decoration-color: var(--accent);
+}
+
+.w-pill svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2;
+}
+
+.w-results dd {
+  padding-top: 2px;
+}
+
+.w-note {
+  display: block;
+  padding-top: 3px;
+  color: var(--dim);
+  font-size: 12.5px;
+  line-height: 17px;
+}
+
+/* --- themes and the way in --- */
+
+.w-finish {
+  padding-top: 24px;
+  padding-bottom: 20px;
+}
+
+.w-actions {
+  display: grid;
+  gap: 10px;
+  padding-top: 24px;
+}
+
+.w-open {
+  height: 46px;
+  padding: 0 22px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--on);
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.w-account {
+  padding: 4px;
+  border: 0;
+  background: none;
+  color: var(--dim);
+  cursor: pointer;
+}
+
+.w-account strong {
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.w-open:hover {
+  background: color-mix(in srgb, var(--accent) 88%, var(--ink));
+}
+
+.w-page :is(button, a):focus-visible {
+  outline: 2px solid var(--accent-ink);
+  outline-offset: 2px;
+}
+
+.w-store {
+  padding-bottom: 22px;
+  color: var(--dim);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+/* --- two halves ---------------------------------------------------------------- */
+
+@media (min-width: 900px) {
+  .w-grid {
+    --w-inner: 1280px;
+    /* The halves run to the window's edges, their contents stay together. */
+    --w-edge: max(56px, calc((100vw - var(--w-inner)) / 2));
+    grid-template-columns: minmax(0, 46fr) minmax(0, 54fr);
+    align-content: stretch;
+  }
+
+  .w-side {
+    display: grid;
+    grid-template-rows: 1fr auto auto 1fr;
+    grid-template-columns: minmax(0, 1fr);
+    padding-inline: var(--w-edge) 56px;
+    background: var(--cell);
+  }
+
+  .w-mark,
+  .w-intro,
+  .w-finish,
+  .w-store {
+    padding-inline: 0;
+  }
+
+  .w-mark {
+    grid-row: 1;
+    padding-top: 28px;
+    font-size: 16px;
+  }
+
+  .w-intro {
+    grid-row: 2;
+    padding-top: 12px;
+    padding-bottom: 0;
+  }
+
+  .w-intro h1 {
+    font-size: 38px;
+  }
+
+  .w-lead {
+    padding-top: 12px;
+    font-size: 16px;
+    line-height: 24px;
+  }
+
+  .w-finish {
+    grid-row: 3;
+    padding-top: 38px;
+    padding-bottom: 12px;
+  }
+
+  .w-store {
+    grid-row: 4;
+    align-self: end;
+    padding-bottom: 26px;
+  }
+
+  .w-show {
+    display: grid;
+    align-content: center;
+    padding: 28px var(--w-edge) 28px 56px;
+  }
+
+  .w-demos {
+    gap: 34px;
+  }
+
+  .w-greeting {
+    padding: 16px 20px 18px;
+  }
+
+  .w-greeting p {
+    min-height: 66px;
+    font-size: 25px;
+    line-height: 33px;
+  }
+
+  .w-pair > div {
+    padding: 12px 20px 14px;
+  }
+
+  .w-pair p {
+    min-height: 40px;
+  }
+}
+
+/* Between the two, the padding is worth more as text. */
+@media (min-width: 900px) and (max-width: 1150px) {
+  .w-grid {
+    --w-edge: 32px;
+  }
+
+  .w-side {
+    padding-right: 32px;
+  }
+
+  .w-show {
+    padding-left: 32px;
+  }
+
+  .w-intro h1 {
+    font-size: 32px;
+  }
+
+  .w-pair p {
+    min-height: 60px;
+  }
+}
+
+/* A browser's own bars can leave a laptop window quite low. */
+@media (min-width: 900px) and (max-height: 690px) {
+  .w-mark {
+    padding-top: 18px;
+  }
+
+  .w-name {
+    margin-top: 16px;
+  }
+
+  .w-finish {
+    --t-mini-height: 46px;
+    padding-top: 18px;
+  }
+
+  .w-actions {
+    padding-top: 16px;
+  }
+
+  .w-store {
+    padding-bottom: 16px;
+  }
+
+  .w-show {
+    padding-block: 16px;
+  }
+
+  .w-demos {
+    gap: 22px;
+  }
+}
+
+@media (min-width: 1700px) and (min-height: 860px) {
+  .w-page {
+    font-size: 15px;
+    line-height: 22px;
+  }
+
+  .w-grid {
+    --w-inner: 1480px;
+  }
+
+  .w-intro h1 {
+    font-size: 48px;
+  }
+
+  .w-lead {
+    font-size: 18px;
+    line-height: 27px;
+  }
+
+  .w-name {
+    margin-top: 34px;
+  }
+
+  .w-question {
+    font-size: 15px;
+  }
+
+  .w-field input,
+  .w-ghost {
+    font-size: 25px;
+  }
+
+  .w-field input {
+    height: 62px;
+  }
+
+  .w-finish {
+    --t-mini-height: 74px;
+    padding-top: 42px;
+  }
+
+  .w-actions {
+    padding-top: 34px;
+  }
+
+  .w-open {
+    height: 52px;
+  }
+
+  .w-demos {
+    gap: 46px;
+  }
+
+  .w-caption {
+    padding-bottom: 12px;
+    font-size: 17px;
+  }
+
+  .w-greeting p {
+    min-height: 76px;
+    font-size: 29px;
+    line-height: 38px;
+  }
+
+  .w-pair p {
+    min-height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .w-ghost {
+    display: none;
+  }
+}

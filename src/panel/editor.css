@@ -1,0 +1,630 @@
+/* The button and template editor, and its guide. Colours come from themes.css. */
+
+.e-editor {
+  position: relative;
+  z-index: 5;
+  box-sizing: border-box;
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  --e-line: color-mix(in srgb, var(--lift-line) 70%, var(--lift));
+  --e-edge: color-mix(in srgb, var(--ink) 32%, var(--lift));
+  border: 1px solid var(--lift-line);
+  border-radius: 8px;
+  background: var(--lift);
+  box-shadow: 0 0 28px 6px var(--shadow);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.35;
+  outline: none;
+  /* How much room there is decides how airy it gets. */
+  container: e-editor / size;
+  contain-intrinsic-height: 480px;
+}
+.e-editor *,
+.e-menu,
+.e-menu *,
+.e-guide * {
+  box-sizing: border-box;
+}
+.e-editor :is(button, input, textarea),
+.e-guide button {
+  margin: 0;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+}
+.e-editor button,
+.e-guide button {
+  cursor: pointer;
+}
+.e-editor :focus-visible {
+  outline: 2px solid var(--accent-ink);
+  outline-offset: 1px;
+}
+.e-editor button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.e-head {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  align-items: baseline;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--e-line);
+  border-radius: 7px 7px 0 0;
+  background: var(--head);
+  color: var(--accent-ink);
+  font-weight: 600;
+  line-height: 18px;
+}
+.e-where {
+  color: var(--dim);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+/* Made like a module: the parts are its cells, and the ground between them the
+   lines. Room to spare goes to the texts, so that none of it is left empty. */
+.e-body {
+  --pad: clamp(4px, calc(4.7px + (100cqh - 500px) / 30), 12px);
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 1px;
+  min-height: 0;
+  background: var(--e-line);
+  overflow: hidden auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--lift-line) transparent;
+}
+.e-body > * {
+  flex: none;
+}
+.e-body > :not(.e-two),
+.e-column > *,
+.e-two > .e-fields {
+  padding: var(--pad) 10px calc(var(--pad) + 1px);
+  background: var(--lift);
+}
+.e-body > :is(.e-two, .e-writing) {
+  flex: 1 0 auto;
+}
+
+.e-part {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.e-title {
+  flex: none;
+  color: color-mix(in srgb, var(--ink) 84%, var(--lift));
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 15px;
+}
+.e-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--pad) 14px;
+}
+.e-row > .e-name {
+  flex: 1 1 130px;
+}
+
+/* Name, text, the line about fields, result, triggers. */
+.e-two {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+}
+/* Placed by hand: the field line spans both, and would push them aside. */
+.e-column:nth-child(1) {
+  grid-column: 1;
+}
+.e-column:nth-child(2) {
+  grid-column: 2;
+}
+.e-column {
+  display: grid;
+  grid-row: 1 / span 4;
+  grid-template-rows: subgrid;
+  min-width: 0;
+}
+.e-column:has(> .e-triggers) {
+  grid-row-end: span 5;
+}
+.e-column > .e-top {
+  grid-row: 1;
+}
+.e-column > .e-writing {
+  grid-row: 2;
+}
+.e-two > .e-fields {
+  grid-row: 3;
+  grid-column: 1 / -1;
+}
+.e-column > .e-out {
+  grid-row: 4;
+}
+.e-column > .e-triggers {
+  grid-row: 5;
+}
+.e-heading {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.e-editor .e-box {
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--e-edge);
+  border-radius: 5px;
+  background: var(--cell);
+  color: var(--ink);
+}
+.e-editor .e-name > .e-box {
+  font-weight: 600;
+}
+.e-editor .e-triggers > .e-box {
+  height: 25px;
+  font-size: 12px;
+}
+
+.e-choice {
+  display: flex;
+  height: 28px;
+  padding: 2px;
+  border: 1px solid var(--e-edge);
+  border-radius: 5px;
+  background: var(--cell);
+}
+.e-choice button {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.e-choice button:hover {
+  background: var(--sel);
+}
+.e-choice button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on);
+}
+
+/* --- the text and its fields --- */
+
+.e-text {
+  display: grid;
+  /* In the taller of two columns' row, the other one's text fills out too. */
+  flex: 1 0 auto;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 74px;
+  border: 1px solid var(--e-edge);
+  border-radius: 5px;
+  background: var(--cell);
+}
+/* Of two texts, the one that clicked fields go to. */
+.e-text.is-target {
+  border-color: var(--accent);
+}
+.e-text:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+/* Everything that decides where a line breaks is set here, once for both layers. */
+.e-editor .e-layer {
+  position: relative;
+  grid-area: 1 / 1;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 6px 8px;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  font-variant-ligatures: none;
+  line-height: 20px;
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-align: left;
+  text-indent: 0;
+  text-rendering: auto;
+  text-transform: none;
+  white-space: pre-wrap;
+  word-break: normal;
+  overflow-wrap: anywhere;
+  tab-size: 4;
+}
+.e-editor .e-mirror {
+  color: transparent;
+  pointer-events: none;
+  user-select: none;
+}
+.e-editor .e-input {
+  height: 100%;
+  overflow: hidden;
+  color: var(--ink);
+  outline: none;
+  resize: none;
+}
+.e-editor .e-input::placeholder {
+  color: var(--dim);
+  opacity: 1;
+}
+/* No padding and no weight: either would move the letters out from under the real ones. */
+.e-mark {
+  border-radius: 3px;
+  background: var(--sel);
+  box-shadow: 0 0 0 1px var(--accent);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.e-mark-sub {
+  background: var(--sub);
+  box-shadow: 0 0 0 1px var(--dim);
+}
+
+/* Just picked in the guide. */
+.e-mark.is-new {
+  box-shadow: 0 0 0 3px var(--accent);
+}
+
+.e-note {
+  margin: 0;
+  color: var(--dim);
+  font-size: 11.5px;
+}
+.e-hits {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.e-editor .e-hit {
+  max-width: 100%;
+  height: 23px;
+  padding: 0 8px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 4px;
+  background: var(--accent);
+  color: var(--on);
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* --- the fields that cannot be clicked in the forms, and the menu of them all --- */
+
+.e-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+}
+.e-editor .e-chip {
+  height: 21px;
+  padding: 0 6px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--sel));
+  border-radius: 4px;
+  background: var(--sel);
+  font-size: 11.5px;
+  white-space: nowrap;
+  cursor: copy;
+}
+.e-editor .e-chip.is-menu {
+  border-color: var(--e-edge);
+  background: var(--cell);
+  cursor: pointer;
+}
+.e-editor .e-chip:hover {
+  border-color: var(--accent);
+}
+
+/* --- the menu at the caret --- */
+
+.e-menu {
+  position: fixed;
+  z-index: 900;
+  width: min(300px, calc(100vw - 16px));
+  /* FieldMenu.tsx counts on it. */
+  max-height: 262px;
+  padding: 3px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--lift-line);
+  border-radius: 7px;
+  background: var(--head);
+  box-shadow: 0 4px 18px var(--shadow);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 26px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--lift-line) transparent;
+}
+.e-option {
+  display: flex;
+  gap: 10px;
+  justify-content: space-between;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 4px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+/* Which form the ones below are from, in the colour of the forms' own titles. */
+.e-option-group {
+  padding: 3px 7px 0;
+  color: var(--accent-ink);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 20px;
+}
+.e-option + .e-option-group {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+.e-option.is-chosen {
+  background: var(--sel);
+}
+.e-option-name {
+  flex: none;
+}
+.e-option b {
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+.e-option-hint {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--dim);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+}
+
+/* --- what it becomes --- */
+
+/* Set apart from what is typed: darker ground, and no edge that asks for a click. */
+.e-body > .e-out,
+.e-column > .e-out {
+  background: var(--page);
+}
+.e-results {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 168px;
+  overflow: hidden auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--lift-line) transparent;
+}
+.e-result {
+  flex: none;
+  padding: 4px 8px;
+  border-radius: 0 4px 4px 0;
+  background: var(--lift);
+  box-shadow: inset 2px 0 var(--accent);
+  font-size: 12.5px;
+  line-height: 18px;
+}
+.e-line {
+  min-height: 18px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.e-value,
+.e-gap {
+  font-weight: 600;
+}
+.e-gap {
+  color: var(--warn);
+}
+.e-nothing {
+  color: var(--dim);
+}
+
+/* --- options and the foot --- */
+
+.e-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+}
+.e-foot {
+  flex: none;
+  padding: 7px 10px;
+  border-top: 1px solid var(--e-line);
+  border-radius: 0 0 7px 7px;
+  background: var(--head);
+}
+.e-check {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 20px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.e-check:has(:disabled) {
+  cursor: default;
+}
+.e-check input {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  accent-color: var(--accent);
+}
+.e-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.e-message {
+  flex: 1 1 0;
+  min-width: 0;
+  padding-right: 4px;
+  color: var(--warn);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 14px;
+  text-align: right;
+}
+.e-editor :is(.e-quiet, .e-main) {
+  flex: none;
+  height: 28px;
+  border: 0;
+  border-radius: 5px;
+}
+.e-editor .e-quiet {
+  padding: 0 10px;
+  background: transparent;
+}
+.e-editor .e-quiet:hover:not(:disabled) {
+  background: var(--sel);
+}
+.e-editor .e-remove {
+  margin-left: -4px;
+  color: var(--warn);
+}
+.e-editor .e-main {
+  padding: 0 18px;
+  background: var(--accent);
+  color: var(--on);
+  font-weight: 600;
+}
+
+/* Narrower than the panel is meant to be: one language below the other. */
+@container e-editor (width < 340px) {
+  .e-column:nth-child(n) {
+    grid-column: 1;
+  }
+  .e-two {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .e-column {
+    display: flex;
+    flex-direction: column;
+    grid-row: auto;
+    gap: 1px;
+  }
+  .e-two > .e-fields {
+    grid-row: auto;
+  }
+}
+
+/* --- the guide --- */
+
+.e-guide {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.35;
+  /* The parts that are there to be clicked take clicks; the rest lets them by. */
+  pointer-events: none;
+}
+.e-scrim {
+  position: absolute;
+  inset: 0;
+  background: var(--scrim);
+  pointer-events: auto;
+}
+.e-ring {
+  position: absolute;
+  border-radius: 4px;
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.e-bubble {
+  position: absolute;
+  width: min(236px, calc(100vw - 16px));
+  padding: 10px 12px;
+  border-radius: 7px;
+  background: var(--accent);
+  box-shadow: 0 4px 18px var(--shadow);
+  color: var(--on);
+  pointer-events: auto;
+}
+.e-bubble p {
+  margin: 0 0 8px;
+  font-weight: 500;
+}
+.e-bubble-row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.e-count {
+  margin-right: auto;
+  font-size: 11.5px;
+}
+.e-guide .e-skip {
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.e-guide .e-next {
+  height: 26px;
+  padding: 0 12px;
+  border: 1px solid var(--on);
+  border-radius: 5px;
+  background: transparent;
+  font-weight: 600;
+}
+.e-guide button:focus-visible {
+  outline: 2px solid var(--on);
+  outline-offset: 2px;
+}
+.e-arrow {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  margin-left: -6px;
+  background: var(--accent);
+  transform: rotate(45deg);
+}
+.e-below .e-arrow {
+  top: -5px;
+}
+.e-above .e-arrow {
+  bottom: -5px;
+}
+.e-over .e-arrow {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .e-bubble {
+    animation: e-appear 0.15s ease-out;
+  }
+  @keyframes e-appear {
+    from {
+      opacity: 0;
+    }
+  }
+}

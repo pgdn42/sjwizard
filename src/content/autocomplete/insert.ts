@@ -185,3 +185,30 @@ export const insertTextAtCaret = (
   }
   return false;
 };
+
+/**
+ * Replaces everything in the contenteditable `el` with `text`: selects all of
+ * its contents and hands the text over through the same synthetic paste as
+ * `insertTextAtCaret`, so the old draft leaves in the same edit that brings the
+ * new one in. Does NOT focus the element - the caller decides - and does not
+ * check that anything was written: a paste the editor accepted without
+ * changing a thing still reports true, so the caller reads the result back.
+ * False when `el` is not a contenteditable or nothing handled the paste.
+ */
+export const replaceAllText = (el: HTMLElement, text: string): boolean => {
+  if (!el.isContentEditable) return false;
+  const selection = window.getSelection();
+  if (!selection) return false;
+
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  selection.removeAllRanges();
+  selection.addRange(range);
+  // The same reason as in selectBeforeCaret: Lexical re-reads the DOM's
+  // selection on selectionchange, which the browser would only fire once this
+  // task ends - after the paste has already been handled against whatever
+  // Lexical last knew. Firing it now hands it the whole-root range first.
+  document.dispatchEvent(new Event("selectionchange"));
+
+  return insertTextAtCaret(el, text);
+};

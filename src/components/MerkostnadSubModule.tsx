@@ -43,8 +43,9 @@ const [isCollapsed, setIsCollapsed] = useState(false);
         <div style={{ marginLeft: "10px", flex: 1 }}>
             <DynamicButtonRow 
                 buttons={customButtons} 
-                formData={formData} 
-                contextData={subCase} // <-- Pass this subcase as context
+                formData={formData}
+                contextData={subCase}
+                contextType="merkostnader"
             />
         </div>
 

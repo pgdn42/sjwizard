@@ -1,0 +1,287 @@
+.t-line {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.t-value {
+  padding: 1px 3px;
+  margin: 0 -1px;
+  border-radius: 4px;
+  background: var(--sel);
+  color: var(--ink);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+.t-value-gap {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+
+/* An empty spot still has to look like a spot. */
+.t-value:empty {
+  display: inline-block;
+  width: 0.5em;
+  height: 1.2em;
+  padding: 0;
+  background: var(--sel);
+  vertical-align: -0.25em;
+}
+
+.t-label {
+  display: block;
+  padding: 0;
+  margin: 0 0 8px;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+/* --- themes --- */
+
+.t-themes {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.t-theme-row {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.t-theme {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.t-theme input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+/* A long one may reach a little past its picture: the next one's is short. */
+.t-theme-name {
+  display: flex;
+  justify-content: center;
+  margin-inline: -8px;
+  color: var(--dim);
+  font-size: 12px;
+  line-height: 14px;
+  white-space: nowrap;
+}
+
+.t-theme input:checked ~ .t-theme-name {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.t-mini {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  height: var(--t-mini-height, 58px);
+  padding: 4px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: var(--page);
+  outline: 1px solid var(--t-mini-edge);
+}
+
+/* The edge belongs to the page, not to the theme it surrounds, so its colour is
+   settled out here. */
+.t-theme {
+  --t-mini-edge: var(--line);
+}
+
+.t-theme:hover {
+  --t-mini-edge: var(--dim);
+}
+
+.t-theme input:checked ~ .t-mini {
+  outline-width: 2px;
+  outline-offset: 2px;
+}
+
+.t-theme:has(input:checked) {
+  --t-mini-edge: var(--accent);
+}
+
+.t-theme input:focus-visible ~ .t-mini {
+  outline: 3px solid var(--t-mini-edge);
+  outline-offset: 3px;
+}
+
+.t-mini-bar {
+  display: flex;
+  flex-shrink: 0;
+  gap: 2px;
+}
+
+.t-mini-bar span {
+  width: 11px;
+  height: 5px;
+  border-radius: 1.5px;
+  background: var(--head);
+}
+
+.t-mini-bar span:first-child {
+  background: var(--accent);
+}
+
+.t-mini-module {
+  display: flex;
+  flex-shrink: 0;
+  flex-direction: column;
+  gap: 1px;
+  padding: 1px;
+  border-radius: 3px;
+  background: var(--line);
+}
+
+.t-mini-head {
+  display: flex;
+  align-items: center;
+  height: 7px;
+  padding: 0 3px;
+  border-radius: 2px 2px 0 0;
+  background: var(--head);
+}
+
+.t-mini-head::before {
+  content: "";
+  width: 38%;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent-ink);
+}
+
+.t-mini-cells {
+  display: flex;
+  gap: 1px;
+}
+
+.t-mini-cells span {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  height: 8px;
+  padding: 0 2px;
+  background: var(--cell);
+}
+
+.t-mini-cells span::before {
+  content: "";
+  width: 60%;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--ink);
+  opacity: 0.75;
+}
+
+/* --- the slim window --- */
+
+.t-slim {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 62px;
+  padding: 7px 14px 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.t-slim:hover {
+  border-color: var(--dim);
+}
+
+.t-slim strong,
+.t-slim small {
+  display: block;
+}
+
+.t-slim strong {
+  font-size: 14.5px;
+  font-weight: 600;
+}
+
+.t-slim small {
+  color: var(--dim);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.t-pic {
+  flex-shrink: 0;
+  width: 78px;
+  height: 46px;
+  fill: none;
+  stroke-linecap: round;
+}
+
+.t-pic-work {
+  fill: var(--page);
+  stroke: var(--dim);
+  stroke-width: 1.2;
+}
+
+.t-pic-text {
+  stroke: var(--line);
+  stroke-width: 2.4;
+}
+
+.t-pic-slim {
+  fill: var(--sel);
+  stroke: var(--accent);
+  stroke-width: 1.8;
+}
+
+.t-pic-rows {
+  stroke: var(--accent-ink);
+  stroke-width: 2;
+}
+
+/* --- from the first visit to the panel -----------------------------------------
+   Named only during the move, since a name makes a stacking context. The same
+   names are on the first visit and on the settings. */
+
+/* Beside the panel the settings stand in a frame that has the name already, and
+   a name used twice cancels the whole move. */
+html[data-morphing] :is(.w-side, .t-page:not(.p-side > .t-page)) {
+  view-transition-name: sjw-side;
+}
+html[data-morphing] .w-show {
+  view-transition-name: sjw-main;
+}
+html[data-morphing] :is(.w-name, .t-name) {
+  view-transition-name: sjw-name;
+}
+html[data-morphing] :is(.w-finish .t-themes, .t-theme-section) {
+  view-transition-name: sjw-theme;
+}
+html[data-morphing] .t-slim {
+  view-transition-name: sjw-slim;
+}
+html[data-morphing] .w-form {
+  view-transition-name: sjw-form;
+}
+html[data-morphing] .w-templates {
+  view-transition-name: sjw-templates;
+}

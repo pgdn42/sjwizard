@@ -1,0 +1,110 @@
+/* The sign-in form. It lies on the panel's sheet and fills it. */
+
+.s-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.35;
+}
+.s-form :is(button, input) {
+  font: inherit;
+  color: inherit;
+}
+.s-form button {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.s-form button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.s-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+/* Cells like the panel's own, a little taller. */
+.s-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--line);
+}
+.s-field {
+  display: flex;
+  flex-direction: column;
+  padding: 5px 8px;
+  background: var(--cell);
+}
+.s-field:focus-within {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.s-field span {
+  color: var(--dim);
+  font-size: 10.5px;
+  line-height: 13px;
+}
+.s-field input {
+  width: 100%;
+  height: 20px;
+  box-sizing: border-box;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+}
+
+.s-problem {
+  margin: 0;
+  color: var(--warn);
+}
+
+.s-row {
+  display: flex;
+  gap: 6px;
+}
+.s-form :is(.s-main, .s-other) {
+  height: 30px;
+  border-radius: 5px;
+  font-weight: 600;
+}
+.s-form .s-main {
+  flex: 1 1 0;
+  background: var(--accent);
+  color: var(--on);
+}
+.s-form .s-other {
+  padding: 0 16px;
+  background: var(--sel);
+}
+.s-foot {
+  justify-content: space-between;
+}
+.s-form .s-word {
+  height: 24px;
+  padding: 0 4px;
+  border-radius: 4px;
+  color: var(--accent-ink);
+}
+.s-form button:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+.s-form .s-word:hover:not(:disabled) {
+  background: var(--sel);
+  filter: none;
+}
+.s-form button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

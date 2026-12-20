@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "SJ Wizard",
-  "version": "1.0.0",
-  "description": "A brief description of what this extension does.",
+  "version": "2.0.0",
+  "description": "Loggar, länkar och mallar för ärenden i Siebel och CXone.",
   "icons": {
     "16": "icon16.png",
     "32": "icon32.png",
