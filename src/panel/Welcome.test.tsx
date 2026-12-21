@@ -296,20 +296,22 @@ describe("in the extension's side panel", () => {
   const hint = () => host.querySelector("[role=alert]")?.textContent;
   beforeEach(() => onSignIn.mockClear());
 
-  it("is the name, the theme and the ways in, without the demonstrations", () => {
+  it("has everything but the log and the link", () => {
     renderSlim();
-    expect(host.querySelector(".w-show")).toBeNull();
+    expect(find("main").classList.contains("is-slim")).toBe(true);
+    expect(host.querySelector(".w-templates")).not.toBeNull();
+    expect(host.querySelector(".w-form")).toBeNull();
     expect(host.querySelectorAll(".t-theme")).toHaveLength(5);
-    expect([...host.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Kom igång", "Skapa konto", "Logga in"]);
+    expect([...host.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Kom igång", "Logga in", "Skapa konto"]);
+    render(web);
+    expect(find("main").classList.contains("is-slim")).toBe(false);
+    expect(host.querySelector(".w-form")).not.toBeNull();
   });
 
-  it("shows in one greeting what the name is for", () => {
+  it("starts without an account", () => {
     renderSlim();
-    pass(1200);
-    expect(find(".w-sample").textContent).toBe("Hejsan du chattar med Elin.Hur kan jag hjälpa dig?");
-    expect(find(".w-sample").getAttribute("aria-hidden")).toBe("true");
     write(nameField(), "Maja");
-    expect(find(".w-sample").textContent).toContain("du chattar med Maja.");
+    expect(greeting()).toContain("du chattar med Maja.");
     act(() => button("Kom igång")!.click());
     expect(onDone.mock.calls).toEqual([[{ userName: "Maja", slimWindow: false }]]);
   });

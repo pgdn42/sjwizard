@@ -1,6 +1,6 @@
 // What is typed in the forms, and what Siebel fills in.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ErsattningData, FormData, MerkostnadData } from "../types";
 import { isCaseModule, subCasesOf, type CaseModuleId, type FormModuleId } from "./fields";
 import { emptyForms as blankForms } from "./demoForms";
@@ -14,6 +14,9 @@ const now = () => {
   date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
   return date.toISOString().slice(0, 16);
 };
+
+/** Today as "2026-12-19", in local time. */
+export const today = () => now().split("T")[0];
 
 /** In the extension Siebel fills in what is not the usual. */
 const usualForms = (): FormData => ({
@@ -36,9 +39,20 @@ const usualForms = (): FormData => ({
 
 /**
  * On the web nothing does, so there a decision nobody made would be copied as if
- * somebody had. Left empty it is pointed out as missing.
+ * somebody had. Left empty it is pointed out as missing. The date is today's in
+ * both, but a time would be made up.
  */
-const emptyForms = (kind: Platform["kind"]): FormData => (kind === "web" ? blankForms() : usualForms());
+const emptyForms = (kind: Platform["kind"]): FormData => {
+  if (kind !== "web") return usualForms();
+  const blank = blankForms();
+  return { ...blank, ersattning: { ...blank.ersattning, departureDate: today() } };
+};
+
+/** Nothing but the date has been filled in, so there is no case that it could belong to. */
+const isUntouched = ({ ersattning }: FormData, kind: Platform["kind"]): boolean => {
+  const plain = (form: FormData["ersattning"]) => JSON.stringify({ ...form, departureDate: "" });
+  return plain(ersattning) === plain(emptyForms(kind).ersattning);
+};
 
 /** The stored forms over empty ones, so that a section missing from them is still there. */
 function storedForms(): FormData {
@@ -97,6 +111,29 @@ export function useForms(platform: Platform): FormsApi {
 
   const [siebelOn, setSiebelOn] = useState(false);
 
+  /** The dates that were filled in here, and not by anybody. */
+  const ownDates = useRef(new Set([forms.ersattning.departureDate]));
+  useEffect(() => {
+    // A panel left open over midnight, or a tab brought back, has yesterday's.
+    const renew = () => {
+      if (document.visibilityState === "hidden") return;
+      const { ersattning } = emptyForms(platform.kind);
+      ownDates.current.add(ersattning.departureDate);
+      setForms((prev) => {
+        const { departureDate } = prev.ersattning;
+        const isOld = ownDates.current.has(departureDate) && departureDate.split("T")[0] !== today();
+        return isOld && isUntouched(prev, platform.kind) ? { ...prev, ersattning } : prev;
+      });
+    };
+    renew();
+    document.addEventListener("visibilitychange", renew);
+    window.addEventListener("focus", renew);
+    return () => {
+      document.removeEventListener("visibilitychange", renew);
+      window.removeEventListener("focus", renew);
+    };
+  }, [platform]);
+
   useEffect(() => platform.siebel?.listen((update) => setForms(update)), [platform]);
 
   useEffect(() => {
@@ -130,6 +167,7 @@ export function useForms(platform: Platform): FormsApi {
     clear: (module) => {
       const before = forms;
       const empty = emptyForms(platform.kind);
+      ownDates.current.add(empty.ersattning.departureDate);
       setForms((prev) => (module ? { ...prev, [module]: empty[module] } : empty));
       return () => setForms((prev) => (module ? { ...prev, [module]: before[module] } : before));
     },

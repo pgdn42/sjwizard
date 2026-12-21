@@ -292,6 +292,7 @@ const wait = (ms: number) =>
   act(async () => {
     await vi.advanceTimersByTimeAsync(ms);
   });
+const day = () => new Date().toLocaleDateString("sv-SE");
 const message = () => host.querySelector(".p-message")!.textContent;
 const marked = () => all(".is-missing").map((cell) => cell.querySelector("[aria-label]")!.getAttribute("aria-label"));
 const rows = (title: string) => all(".p-row", module(title)).map((row) => row.querySelector("button")!.textContent);
@@ -1553,11 +1554,57 @@ describe("signing in from the first visit", () => {
   });
 });
 
+describe("the date", () => {
+  const leave = (el: HTMLElement) => act(async () => void el.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
+  const comeBack = () => act(async () => void window.dispatchEvent(new Event("focus")));
+
+  it.each(["web", "extension"] as const)("is today's again when emptied or cleared (%s)", async (kind) => {
+    await open({ kind });
+    await type(named("Avgångsdatum"), "2026-01-02");
+    await type(named("Avgångstid"), "08:10");
+    await type(named("Avgångsdatum"), "");
+    // Not while it is being written.
+    expect(named("Avgångsdatum").value).toBe("");
+    await leave(named("Avgångsdatum"));
+    expect([named("Avgångsdatum").value, named("Avgångstid").value]).toEqual([day(), "08:10"]);
+
+    await type(named("Avgångsdatum"), "2026-01-02");
+    await leave(named("Avgångsdatum"));
+    expect(named("Avgångsdatum").value).toBe("2026-01-02");
+    await click(named("Rensa", headOf(EVF)));
+    expect(named("Avgångsdatum").value).toBe(day());
+  });
+
+  it.each(["web", "extension"] as const)("follows the days while there is no case (%s)", async (kind) => {
+    await open({ kind });
+    const first = day();
+    vi.setSystemTime(Date.now() + 86_400_000);
+    await comeBack();
+    expect(day()).not.toBe(first);
+    expect(named("Avgångsdatum").value).toBe(day());
+  });
+
+  it("stays with a case, and stays when somebody wrote it", async () => {
+    await open({ kind: "web" });
+    const first = day();
+    await type(named("Ärendenummer"), "1-1");
+    vi.setSystemTime(Date.now() + 86_400_000);
+    await comeBack();
+    expect(named("Avgångsdatum").value).toBe(first);
+
+    await click(named("Rensa", headOf(EVF)));
+    await type(named("Avgångsdatum"), "2026-01-02");
+    await comeBack();
+    expect(named("Avgångsdatum").value).toBe("2026-01-02");
+  });
+});
+
 describe("the forms", () => {
   it("claim nothing on the web that nobody chose", async () => {
     await open({ kind: "web" });
-    const cells = [named("Avgångsdatum"), ...all("select")] as (HTMLInputElement | HTMLSelectElement)[];
+    const cells = [named("Avgångstid"), ...all("select")] as (HTMLInputElement | HTMLSelectElement)[];
     expect(cells.map((el) => el.value)).toEqual(["", "", "", ""]);
+    expect(named("Avgångsdatum").value).toBe(day());
     await type(named("Ärendenummer"), "1-1");
     await click(named("Beslut", headOf(EVF)));
     expect(message()).toContain("Saknas: Beslut");

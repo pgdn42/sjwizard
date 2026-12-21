@@ -90,7 +90,6 @@
 }
 
 .w-name {
-  position: relative;
   margin-top: 24px;
 }
 
@@ -424,6 +423,35 @@
   cursor: pointer;
 }
 
+.w-account {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 1px;
+  color: var(--dim);
+  font-size: 13px;
+  letter-spacing: -0.005em;
+}
+
+.w-account button {
+  padding: 4px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--accent-ink);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.w-account button:hover {
+  background: var(--sel);
+}
+
+/* Apart from the question it is no answer to. */
+.w-account button:last-child {
+  margin-left: auto;
+}
+
 .w-open:hover {
   background: color-mix(in srgb, var(--accent) 88%, var(--ink));
 }
@@ -438,6 +466,97 @@
   color: var(--dim);
   font-size: 13px;
   line-height: 18px;
+}
+
+/* --- in the side panel ----------------------------------------------------------- */
+
+/* Without scrolling at any height a side panel usually has: first the air goes,
+   then the two smaller templates. */
+.is-slim .w-finish {
+  padding-bottom: 14px;
+}
+
+@media (max-height: 850px) {
+  .is-slim .w-mark {
+    padding-top: 13px;
+  }
+
+  .is-slim .w-intro {
+    padding-top: 14px;
+    /* Room for the hint below the name. */
+    padding-bottom: 27px;
+  }
+
+  .is-slim .w-intro h1 {
+    font-size: 27px;
+  }
+
+  .is-slim .w-lead {
+    padding-top: 7px;
+    font-size: 14.5px;
+    line-height: 20px;
+  }
+
+  .is-slim .w-name {
+    margin-top: 14px;
+  }
+
+  .is-slim .w-field input {
+    height: 46px;
+  }
+
+  .is-slim .w-show {
+    padding-block: 14px 16px;
+  }
+
+  .is-slim .w-finish {
+    --t-mini-height: 46px;
+    padding-block: 14px 8px;
+  }
+
+  .is-slim .w-actions {
+    gap: 6px;
+    padding-top: 14px;
+  }
+
+  .is-slim .w-open {
+    height: 42px;
+  }
+}
+
+@media (max-height: 730px) {
+  .is-slim .w-pair {
+    display: none;
+  }
+
+  .is-slim .w-greeting p {
+    min-height: 50px;
+    font-size: 18px;
+    line-height: 25px;
+  }
+}
+
+@media (max-height: 620px) {
+  .is-slim .w-intro h1 {
+    font-size: 24px;
+  }
+
+  .is-slim .w-greeting {
+    padding-block: 9px 10px;
+  }
+
+  .is-slim .w-greeting p {
+    min-height: 46px;
+    font-size: 17px;
+    line-height: 23px;
+  }
+}
+
+@media (max-height: 590px) {
+  .is-slim .w-lead,
+  .is-slim .w-caption {
+    display: none;
+  }
 }
 
 /* --- two halves ---------------------------------------------------------------- */
@@ -651,135 +770,6 @@
   .w-pair p {
     min-height: 44px;
   }
-}
-
-/* --- in the side panel ----------------------------------------------------------- */
-
-/* All of it without scrolling, from 360 by 540. The names below are the page's
-   own, so .is-slim stands in front of everything that differs. */
-.w-page.is-slim {
-  display: flex;
-  flex-direction: column;
-  font-size: 14px;
-  line-height: 20px;
-}
-
-.is-slim .w-mark {
-  flex: none;
-  padding: 14px 16px 0;
-  font-size: 15px;
-}
-
-/* In the middle of what is left, and never off the top when there is too little. */
-.w-slim {
-  width: 100%;
-  max-width: 440px;
-  margin: auto;
-  padding: 12px 16px 16px;
-}
-
-.w-slim h1 {
-  font-size: 25px;
-  font-weight: 650;
-  line-height: 1.15;
-  letter-spacing: -0.02em;
-}
-
-.is-slim .w-lead {
-  padding-top: 8px;
-  font-size: 14px;
-  line-height: 20px;
-}
-
-.is-slim .w-name {
-  margin-top: 18px;
-}
-
-.is-slim .w-question {
-  padding-bottom: 6px;
-  font-size: 14px;
-}
-
-.is-slim :is(.w-field input, .w-ghost) {
-  font-size: 18px;
-}
-
-.is-slim .w-field input {
-  height: 44px;
-  padding: 0 13px;
-}
-
-.is-slim .w-ghost {
-  padding: 0 13px;
-}
-
-.is-slim .w-ghost::after {
-  height: 22px;
-}
-
-/* The hint takes the sample's place, so that nothing below it moves. */
-.w-below {
-  min-height: 40px;
-  margin-top: 10px;
-}
-
-.is-slim .w-hint {
-  position: static;
-}
-
-.w-sample {
-  padding-left: 11px;
-  border-left: 2px solid var(--accent);
-}
-
-.w-sample .t-value-gap {
-  background: var(--sel);
-  color: var(--dim);
-}
-
-.is-slim .w-finish {
-  --t-mini-height: 46px;
-  padding: 16px 0 0;
-}
-
-.w-ways {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding-top: 20px;
-}
-
-.is-slim :is(.w-open, .w-way) {
-  height: 40px;
-  border-radius: 7px;
-  font-size: 14px;
-  white-space: nowrap;
-}
-
-.is-slim .w-open {
-  flex: 1 1 100px;
-  padding: 0 12px;
-}
-
-.w-way {
-  flex: none;
-  padding: 0 11px;
-  border: 1px solid var(--dim);
-  background: transparent;
-  color: var(--ink);
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.w-way:hover {
-  background: var(--sel);
-}
-
-.w-why {
-  padding-top: 8px;
-  color: var(--dim);
-  font-size: 12.5px;
-  line-height: 17px;
 }
 
 @media (prefers-reduced-motion: reduce) {

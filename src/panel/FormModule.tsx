@@ -24,7 +24,7 @@ import { Icon } from "./icons";
 import { ModuleFrame, Tool, type Entry, type LayoutActions } from "./ModuleFrame";
 import type { ButtonRef } from "./ports";
 import { buttonKey } from "./useActions";
-import { cellValue } from "./useForms";
+import { cellValue, today } from "./useForms";
 
 const ROW_HEIGHT = 33;
 /** How far in an underärende starts. Its first column is that much narrower, so the rest line up. */
@@ -374,6 +374,8 @@ function DateInputs(props: {
           if (pasted) set(pasted[1], pasted[2]);
           else set(e.target.value.replaceAll("T", ""), time);
         }}
+        // Emptied and left, it is today's again: a case always has a date.
+        onBlur={() => props.calendar && !date.trim() && set(today(), time)}
       />
       <input
         data-own-click
