@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CustomButton } from "../types";
-import { buttonsOf, linkFrom, positionOf, showsOn } from "./buttons";
+import { addressOf, buttonsOf, linkFrom, positionOf, showsOn } from "./buttons";
 
 const button = (id: string, more: Partial<CustomButton> = {}): CustomButton => ({
   id,
@@ -30,6 +30,28 @@ describe("linkFrom", () => {
       expect(linkFrom(text)).toBeNull();
     }
   );
+});
+
+describe("addressOf", () => {
+  const value = (text: string) => ({ text, kind: "value" as const });
+  const plain = (text: string) => ({ text, kind: "text" as const });
+
+  it("keeps a value whole inside an address", () => {
+    const url = addressOf([[plain("https://x.se/s?from="), value("Stockholm C & Södra #2"), plain("&to="), value("Malmö C")]]);
+    expect([...new URL(url).searchParams]).toEqual([["from", "Stockholm C & Södra #2"], ["to", "Malmö C"]]);
+    expect(addressOf([[plain("x.se/tag/"), value("42/1?")]])).toBe("x.se/tag/42%2F1%3F");
+  });
+
+  it("changes nothing in ordinary values", () => {
+    expect(addressOf([[plain("https://x.se/tag/"), value("421"), plain("?date="), value("2026-12-21")]])).toBe(
+      "https://x.se/tag/421?date=2026-12-21"
+    );
+  });
+
+  it("leaves a value that is the address, or the start of it", () => {
+    expect(addressOf([[value("https://x.se/a?b=c&d=e")]])).toBe("https://x.se/a?b=c&d=e");
+    expect(addressOf([[plain("https://"), value("x.se/a?b=c")]])).toBe("https://x.se/a?b=c");
+  });
 });
 
 describe("where buttons show", () => {

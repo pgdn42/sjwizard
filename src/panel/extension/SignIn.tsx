@@ -27,8 +27,8 @@ const PROBLEMS: Record<string, string> = {
 const problemOf = (error: unknown): string =>
   PROBLEMS[(error as { code?: string } | null)?.code ?? ""] ?? "Det gick inte. Försök igen.";
 
-export function SignIn({ onDone, onCancel }: SignInProps) {
-  const [isNew, setIsNew] = useState(false);
+export function SignIn({ isNew: startsNew = false, onDone, onCancel }: SignInProps) {
+  const [isNew, setIsNew] = useState(startsNew);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [problem, setProblem] = useState("");

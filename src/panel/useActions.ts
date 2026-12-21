@@ -4,7 +4,7 @@
 import { useEffect, useState } from "react";
 import type { CustomButton } from "../types";
 import type { ChatLang } from "../utils/chatTemplateSort";
-import { linkFrom } from "./buttons";
+import { addressOf, linkFrom } from "./buttons";
 import { copyText } from "./dom";
 import { fill, type FillContext, type Filled } from "./engine";
 import { fieldNamed } from "./fields";
@@ -92,7 +92,7 @@ export function useActions(ctx: FillContext, platform: Platform, openSettings: (
 
   const openLink = (key: string, filled: Filled) => {
     if (filled.gaps.length > 0) return holdBack(filled);
-    const url = linkFrom(filled.text);
+    const url = linkFrom(addressOf(filled.lines));
     if (!url) return fail("Knappens länk är ingen webbadress");
     platform.openLink(url);
     worked(key, "Öppnat", filled);

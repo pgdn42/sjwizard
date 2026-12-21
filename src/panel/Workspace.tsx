@@ -177,6 +177,23 @@ export function Workspace(props: WorkspaceProps) {
     };
   }, []);
 
+  // The button that opened the editor is gone while it is open, or is another
+  // one when it comes back. Without this the keyboard starts over from the top.
+  const lastEdited = useRef<EditTarget | null>(null);
+  useEffect(() => {
+    if (editing) {
+      lastEdited.current = editing.target;
+      return;
+    }
+    const target = lastEdited.current;
+    lastEdited.current = null;
+    if (!target || document.activeElement !== document.body) return;
+    const id = target.type === "button" ? target.module : target.kind;
+    const inModule = [...document.querySelectorAll<HTMLElement>(`[data-module="${id}"] [data-opener]`)];
+    const own = target.type === "template" ? target.template?.id : undefined;
+    (inModule.find((el) => el.dataset.opener === own) ?? inModule.find((el) => el.dataset.opener === "menu"))?.focus();
+  }, [editing]);
+
   const openEditor = (target: EditTarget) => {
     setFullId(null);
     actions.clearMarks();
@@ -279,6 +296,15 @@ export function Workspace(props: WorkspaceProps) {
     // Only ever by itself the first time it can.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [canGuide]);
+
+  // Seen to the end or skipped in another window: then it is over here too, and
+  // what it had put in the editor was only practice.
+  const { guideSeen } = settings;
+  useEffect(() => {
+    if (!guideSeen) return;
+    setGuideStep(null);
+    setEditing((now) => (now?.guide ? null : now));
+  }, [guideSeen]);
 
   const closeAfter = async (target: EditTarget, work: () => void | Promise<void>) => {
     await work();
@@ -383,6 +409,7 @@ export function Workspace(props: WorkspaceProps) {
         // The fields of the button being edited have to be there to click.
         entry={{ ...entry, id, isCollapsed: entry.isCollapsed && editedModule !== id }}
         guided={id === guidedModule}
+        canBeEmpty={platform.kind === "web"}
         forms={forms}
         // The example is for the case whose button it is; another one would only take room.
         picking={picking && { ...picking, example: picking.example && editedModule === id }}

@@ -60,6 +60,14 @@ describe("SignIn", () => {
     expect(firebase.signInWithEmailAndPassword).not.toHaveBeenCalled();
   });
 
+  it("starts on a new account when asked to", async () => {
+    act(() => root.unmount());
+    root = createRoot(host);
+    act(() => root.render(<SignIn isNew onDone={onDone} onCancel={onCancel} />));
+    expect(host.querySelector("h2")!.textContent).toBe("Skapa konto");
+    expect(host.querySelector("[type=password]")!.getAttribute("autocomplete")).toBe("new-password");
+  });
+
   it.each([
     ["auth/invalid-credential", "Fel e-post eller lösenord."],
     ["auth/something-new", "Det gick inte. Försök igen."],

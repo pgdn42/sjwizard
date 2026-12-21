@@ -114,6 +114,8 @@ export function ModuleFrame(props: ModuleFrameProps) {
   };
 
   const pick = (run: () => void) => () => {
+    // The item goes away with the menu, and would take the focus with it.
+    menuFrom?.focus();
     setMenuFrom(null);
     run();
   };
@@ -156,6 +158,7 @@ export function ModuleFrame(props: ModuleFrameProps) {
             <button
               type="button"
               className="p-tool"
+              data-opener="menu"
               data-guide={props.guided ? "edit-buttons" : undefined}
               aria-label={`${title}: knappar och layout`}
               title="Knappar och layout"

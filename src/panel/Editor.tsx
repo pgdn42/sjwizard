@@ -314,9 +314,19 @@ function TargetEditor({
 
   // --- leaving ---
 
+  const changed = JSON.stringify(draft) !== JSON.stringify(opened);
+  // The browser asks before the page is left. What the guide put in is only practice.
+  const warns = changed && !isExtension && !guide;
+  useEffect(() => {
+    if (!warns) return;
+    const onLeave = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", onLeave);
+    return () => window.removeEventListener("beforeunload", onLeave);
+  }, [warns]);
+
   const close = () => {
     if (working.current) return;
-    if (JSON.stringify(draft) === JSON.stringify(opened)) onClose();
+    if (!changed) onClose();
     else setAsking(true);
   };
   const keepEditing = () => {

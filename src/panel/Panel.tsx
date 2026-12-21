@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import { morph } from "./dom";
+import { ErrorScreen } from "./ErrorScreen";
 import { DEFAULT_THEME, THEMES, type Backend, type Platform, type Session } from "./ports";
 import { SignInSheet } from "./SignInSheet";
 import { useForms } from "./useForms";
@@ -24,7 +25,20 @@ const lastTheme = () => {
 
 const known = (theme: string | undefined) => (THEMES.some((t) => t.id === theme) ? theme! : DEFAULT_THEME);
 
-export function Panel({ backend, platform }: { backend: Backend; platform: Platform }) {
+interface PanelProps {
+  backend: Backend;
+  platform: Platform;
+}
+
+export function Panel(props: PanelProps) {
+  return (
+    <ErrorScreen>
+      <WholePanel {...props} />
+    </ErrorScreen>
+  );
+}
+
+function WholePanel({ backend, platform }: PanelProps) {
   /** Null until one is known. Signing out keeps the uid, and then nothing here changes. */
   const [session, setSession] = useState<Session | null>(null);
   useEffect(() => backend.watchSession(setSession), [backend]);
@@ -42,7 +56,9 @@ export function Panel({ backend, platform }: { backend: Backend; platform: Platf
 
   const [tryingTheme, setTryingTheme] = useState<string | null>(null);
   const [openingTheme] = useState(lastTheme);
-  const theme = known(tryingTheme ?? (status === "ready" ? settings.theme : openingTheme));
+  // Only the first visit tries themes. An account signed in to from there has its own.
+  const trying = status === "ready" && settings.welcomed !== false ? null : tryingTheme;
+  const theme = known(trying ?? (status === "ready" ? settings.theme : openingTheme));
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = theme;
     if (status !== "ready") return;
@@ -54,15 +70,31 @@ export function Panel({ backend, platform }: { backend: Backend; platform: Platf
   }, [theme, status]);
 
   const signedOut = useSignedOut(backend);
-  const [signingIn, setSigningIn] = useState(false);
+  const [signingIn, setSigningIn] = useState<{ isNew: boolean } | null>(null);
   const { SignIn } = backend;
-  const openSignIn = () => setSigningIn(true);
+  const openSignIn = () => setSigningIn({ isNew: false });
+
+  /** Who left the first visit to sign in, and from where. */
+  const [joining, setJoining] = useState<{ from: string; userName: string } | null>(null);
+  const joined = joining !== null && status === "ready" && uid !== joining.from;
+  // A new account has seen the first visit already, up to its last button.
+  const goesOn = joined && settings.welcomed === false && joining.userName !== "";
+  useEffect(() => {
+    if (!joined) return;
+    if (goesOn) store.savePreferences({ userName: joining.userName, theme, welcomed: true });
+    setJoining(null);
+    setTryingTheme(null);
+    // Once, when the account is there.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [joined]);
 
   /** The first visit is turning into the panel. */
   const [morphing, setMorphing] = useState(false);
+  /** The first visit went on in the slim window, and the guide with it. */
+  const [wentSlim, setWentSlim] = useState(false);
 
   let page: ReactNode;
-  if (!session || status === "loading") {
+  if (!session || status === "loading" || goesOn) {
     page = (
       <div className="p-screen" role="status">
         Laddar…
@@ -89,7 +121,14 @@ export function Panel({ backend, platform }: { backend: Backend; platform: Platf
         platform={platform}
         theme={theme}
         onTheme={setTryingTheme}
-        onSignIn={SignIn && openSignIn}
+        onSignIn={
+          SignIn && !session.email
+            ? ({ isNew, userName }) => {
+                setJoining({ from: session.uid, userName });
+                setSigningIn({ isNew });
+              }
+            : undefined
+        }
         onDone={(result) => {
           const finish = () => {
             store.savePreferences({ userName: result.userName, theme, welcomed: true });
@@ -98,6 +137,7 @@ export function Panel({ backend, platform }: { backend: Backend; platform: Platf
           if (result.slimWindow) {
             // At once: the new window has to find it saved, and only opens on a click.
             finish();
+            setWentSlim(true);
             platform.openSlimWindow?.();
             return;
           }
@@ -118,7 +158,7 @@ export function Panel({ backend, platform }: { backend: Backend; platform: Platf
         forms={forms}
         ctx={ctx}
         onSignIn={openSignIn}
-        settled={!morphing && !signingIn}
+        settled={!morphing && !signingIn && !wentSlim}
         reminder={
           signedOut.remind && (
             <div className="p-reminder" role="note">
@@ -141,7 +181,17 @@ export function Panel({ backend, platform }: { backend: Backend; platform: Platf
   return (
     <>
       {page}
-      {signingIn && SignIn && <SignInSheet SignIn={SignIn} onClose={() => setSigningIn(false)} />}
+      {signingIn && SignIn && (
+        <SignInSheet
+          SignIn={SignIn}
+          isNew={signingIn.isNew}
+          onDone={() => setSigningIn(null)}
+          onClose={() => {
+            setSigningIn(null);
+            setJoining(null);
+          }}
+        />
+      )}
     </>
   );
 }

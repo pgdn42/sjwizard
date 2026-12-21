@@ -404,6 +404,38 @@ describe("what comes before the panel", () => {
     expect(document.documentElement.dataset.theme).toBe("dark");
   });
 
+  it("shows what it can of settings that are damaged, and stores nothing over them", async () => {
+    Object.assign(store.settings.u1!, {
+      savedLayouts: { "1": {}, "2": [null, { id: "ticket" }] },
+      copyConfig: { ticket: [null, button("b", "Biljettinfo", "x")], notes: "x" },
+      layoutNames: { "1": 7, "2": "Chatt" },
+      activeLayoutId: "2",
+      layoutOrder: "x",
+      chatTemplateOrder: 3,
+      userName: {},
+    });
+    await open();
+    expect(all("section").map((el) => el.dataset.module)).toEqual(["ticket"]);
+    expect(headOf("Biljett").textContent).toContain("Biljettinfo");
+    await wait(10_000);
+    expect(store.saves).toEqual([]);
+  });
+
+  it("has the standard modules when no layout can be read", async () => {
+    store.settings.u1!.savedLayouts = { "1": {} } as unknown as UserSettings["savedLayouts"];
+    await open();
+    expect(all("section")).toHaveLength(6);
+  });
+
+  it("says so when something breaks, instead of going blank", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    store.backend.watchSession = () => {
+      throw new Error("broken");
+    };
+    await act(async () => root.render(<Panel backend={store.backend} platform={platform} />));
+    expect(host.textContent).toBe("Något gick fel. Dina knappar och mallar finns kvar.Ladda om");
+  });
+
   it("has the standard theme for one that does not exist", async () => {
     store.settings.u1!.theme = "neon";
     await open();
@@ -1081,6 +1113,34 @@ describe("the first visit turning into the panel", () => {
   });
 });
 
+describe("the keyboard's place", () => {
+  it("is back at the pencil when the editor closes", async () => {
+    await open();
+    named("Ändra Hej igen").focus();
+    await click(named("Ändra Hej igen"));
+    await act(async () => shown.editor!.onClose());
+    expect(document.activeElement).toBe(named("Ändra Hej igen"));
+  });
+
+  it("is at the module's menu when what was edited has no button of its own", async () => {
+    await open();
+    await click(named("Ändra Hej igen"));
+    await act(async () => shown.editor!.onDelete!());
+    expect(document.activeElement).toBe(named(`${CHAT}: knappar och layout`));
+    await editButton(EVF, "Beslut");
+    await act(async () => shown.editor!.onClose());
+    expect(document.activeElement).toBe(named(`${EVF}: knappar och layout`));
+  });
+
+  it("stays at the menu's button when something in it is chosen", async () => {
+    await open();
+    const dots = named(`${EVF}: knappar och layout`);
+    await click(dots);
+    await click(named("Halv"));
+    expect(document.activeElement).toBe(dots);
+  });
+});
+
 describe("the guide", () => {
   const guideSaves = () => store.saves.filter((patch) => "guideSeen" in patch);
   beforeEach(() => {
@@ -1144,6 +1204,33 @@ describe("the guide", () => {
     store.templates.chat = myChat().filter((t) => t.ownerId !== "u1");
     await open();
     expect(shown.guide!.step).toBe(4);
+  });
+
+  it("is over here too when another window is done with it", async () => {
+    await open();
+    expect(shown.guide!.step).toBe(0);
+    store.settings.u1!.guideSeen = true;
+    await store.settingsArrive();
+    expect(shown.guide).toBeNull();
+    expect(guideSaves()).toEqual([]);
+  });
+
+  it("takes its editor with it then", async () => {
+    await open();
+    await act(async () => shown.guide!.onNext());
+    expect(isOpen("editor")).toBe(true);
+    store.settings.u1!.guideSeen = true;
+    await store.settingsArrive();
+    expect(isOpen("editor")).toBe(false);
+  });
+
+  it("is left to the slim window when the first visit goes on there", async () => {
+    store.settings.u1!.welcomed = false;
+    platform.openSlimWindow = () => {};
+    await open();
+    await act(async () => shown.welcome!.onDone({ userName: "Maja", slimWindow: true }));
+    expect(module(EVF)).toBeTruthy();
+    expect(shown.guide).toBeNull();
   });
 
   it("is run again from the settings, without being saved again", async () => {
@@ -1406,7 +1493,87 @@ describe("another account", () => {
   });
 });
 
+describe("signing in from the first visit", () => {
+  const someone = (more: Partial<UserSettings>) => ({ ...mySettings(), ...more });
+  /** The browser's own first visit, with an account ready on the other side. */
+  async function visit(account: UserSettings) {
+    store.settings.u1 = someone({ welcomed: false, userName: "", theme: "sj" });
+    store.settings.u2 = account;
+    await act(async () => root.render(<Panel backend={store.backend} platform={platform} />));
+    await store.session({ uid: "u1", email: null });
+    await store.settingsArrive();
+    await store.templatesArrive();
+    await act(async () => shown.welcome!.onTheme("dark"));
+  }
+  const arrive = async () => {
+    await store.session({ uid: "u2", email: "a@b.se" });
+    await store.settingsArrive();
+    await store.templatesArrive();
+  };
+
+  it("goes straight on with a new account, name and theme included", async () => {
+    await visit(someone({ welcomed: false, userName: "", theme: "sj" }));
+    await act(async () => shown.welcome!.onSignIn!({ isNew: true, userName: "Maja" }));
+    expect(host.querySelector("[role=dialog]")!.getAttribute("aria-label")).toBe("Skapa konto");
+    await click(named("Inloggad"));
+    await arrive();
+    expect(isOpen("welcome")).toBe(false);
+    expect(module(EVF)).toBeTruthy();
+    expect(store.saves).toEqual([{ userName: "Maja", theme: "dark", welcomed: true }]);
+    expect(store.settings.u2).toMatchObject({ userName: "Maja", theme: "dark", welcomed: true });
+  });
+
+  it("changes nothing in an account that has been in use, not even its theme", async () => {
+    await visit(someone({ userName: "Elin", theme: "light" }));
+    await act(async () => shown.welcome!.onSignIn!({ isNew: false, userName: "Maja" }));
+    await click(named("Inloggad"));
+    await arrive();
+    expect(module(EVF)).toBeTruthy();
+    expect(store.saves).toEqual([]);
+    expect(document.documentElement.dataset.theme).toBe("light");
+  });
+
+  it("asks for the name if there was none, and no longer about an account", async () => {
+    await visit(someone({ welcomed: false, userName: "" }));
+    await act(async () => shown.welcome!.onSignIn!({ isNew: false, userName: "" }));
+    await click(named("Inloggad"));
+    await arrive();
+    expect(isOpen("welcome")).toBe(true);
+    expect(shown.welcome!.onSignIn).toBeUndefined();
+    expect(store.saves).toEqual([]);
+  });
+
+  it("is back at the first visit when the form is left", async () => {
+    await visit(someone({ welcomed: false }));
+    await act(async () => shown.welcome!.onSignIn!({ isNew: true, userName: "Maja" }));
+    await click(named("Avbryt"));
+    expect(isOpen("welcome")).toBe(true);
+    await arrive();
+    expect(store.saves).toEqual([]);
+  });
+});
+
 describe("the forms", () => {
+  it("claim nothing on the web that nobody chose", async () => {
+    await open({ kind: "web" });
+    const cells = [named("Avgångsdatum"), ...all("select")] as (HTMLInputElement | HTMLSelectElement)[];
+    expect(cells.map((el) => el.value)).toEqual(["", "", "", ""]);
+    await type(named("Ärendenummer"), "1-1");
+    await click(named("Beslut", headOf(EVF)));
+    expect(message()).toContain("Saknas: Beslut");
+    // One chosen by mistake can be taken back.
+    expect([...all("select")[0].querySelectorAll("option")].map((o) => o.value)).toEqual(["", "AVSLAG", "25%", "50%", "75%", "100%"]);
+    await click(named("Rensa"));
+    expect(cells.map((el) => el.value)).toEqual(["", "", "", ""]);
+  });
+
+  it("start with the usual in the extension, where Siebel fills in the rest", async () => {
+    await open();
+    expect((all("select") as HTMLSelectElement[]).map((el) => el.value)).toEqual(["AVSLAG", "Godkänd", "Mat"]);
+    expect(named("Avgångsdatum").value).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect([...all("select")[0].querySelectorAll("option")]).toHaveLength(5);
+  });
+
   it("last as long as the tab on the web", async () => {
     await open({ kind: "web" });
     await type(named("Tågnummer"), "421");

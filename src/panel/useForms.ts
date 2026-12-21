@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import type { ErsattningData, FormData, MerkostnadData } from "../types";
 import { isCaseModule, subCasesOf, type CaseModuleId, type FormModuleId } from "./fields";
+import { emptyForms as blankForms } from "./demoForms";
 import type { Platform } from "./ports";
 
 const FORMS_KEY = "sjwizard:forms";
@@ -14,7 +15,8 @@ const now = () => {
   return date.toISOString().slice(0, 16);
 };
 
-export const emptyForms = (): FormData => ({
+/** In the extension Siebel fills in what is not the usual. */
+const usualForms = (): FormData => ({
   ersattning: {
     caseNumber: "",
     decision: "AVSLAG",
@@ -32,9 +34,15 @@ export const emptyForms = (): FormData => ({
   notes: { bookingNumber: "", newBookingNumber: "", extraNote: "", notesContent: "" },
 });
 
+/**
+ * On the web nothing does, so there a decision nobody made would be copied as if
+ * somebody had. Left empty it is pointed out as missing.
+ */
+const emptyForms = (kind: Platform["kind"]): FormData => (kind === "web" ? blankForms() : usualForms());
+
 /** The stored forms over empty ones, so that a section missing from them is still there. */
 function storedForms(): FormData {
-  const empty = emptyForms();
+  const empty = emptyForms("web");
   try {
     const stored = JSON.parse(sessionStorage.getItem(FORMS_KEY) ?? "{}") as Partial<FormData> | null;
     const ersattning = { ...empty.ersattning, ...stored?.ersattning };
@@ -85,7 +93,7 @@ export interface FormsApi {
 
 export function useForms(platform: Platform): FormsApi {
   const keeps = platform.kind === "web";
-  const [forms, setForms] = useState(() => (keeps ? storedForms() : emptyForms()));
+  const [forms, setForms] = useState(() => (keeps ? storedForms() : emptyForms(platform.kind)));
 
   const [siebelOn, setSiebelOn] = useState(false);
 
@@ -121,7 +129,8 @@ export function useForms(platform: Platform): FormsApi {
       }),
     clear: (module) => {
       const before = forms;
-      setForms((prev) => (module ? { ...prev, [module]: emptyForms()[module] } : emptyForms()));
+      const empty = emptyForms(platform.kind);
+      setForms((prev) => (module ? { ...prev, [module]: empty[module] } : empty));
       return () => setForms((prev) => (module ? { ...prev, [module]: before[module] } : before));
     },
     removeSubCase: (module, id) => {

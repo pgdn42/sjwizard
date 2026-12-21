@@ -170,8 +170,8 @@ describe("the buttons' demonstration", () => {
   const cell = <T extends HTMLInputElement | HTMLSelectElement = HTMLInputElement>(key: string) =>
     find<T>(`[data-cell="${key}"] :is(input, select)`);
 
-  it.each([web, extension])("writes the log and the link from the fields ($kind)", (platform) => {
-    render(platform);
+  it("writes the log and the link from the fields", () => {
+    render(web);
     const day = new Date().toLocaleDateString("sv-SE");
     expect(cell("departureDate").value).toBe(day);
     expect(host.querySelector('[data-cell="delay"]')).toBeNull();
@@ -188,11 +188,11 @@ describe("the buttons' demonstration", () => {
   });
 
   it("points at a field that is empty", () => {
-    render(extension);
+    render(web);
     write(cell("trainNumber"), "");
     expect(find('[data-cell="trainNumber"]').hasAttribute("data-gap")).toBe(true);
     expect(find('[data-cell="decision"]').hasAttribute("data-gap")).toBe(false);
-    expect(results()[0]).toContain("tågnummer");
+    expect(results()[0]).toContain("TÅG Tågnummer");
     expect(button("Tåginfo")!.disabled).toBe(true);
     expect(host.querySelector(".w-link")).toBeNull();
   });
@@ -284,6 +284,58 @@ describe("leaving the first visit", () => {
     expect(onTheme.mock.calls).toEqual([["dark"]]);
     render(web, "gone");
     expect(find("main").getAttribute("data-theme")).toBe("original");
+  });
+});
+
+describe("in the extension's side panel", () => {
+  const onSignIn = vi.fn();
+  const renderSlim = (signIn: typeof onSignIn | undefined = onSignIn) =>
+    act(() =>
+      root.render(<Welcome platform={extension} theme="sj" onTheme={onTheme} onSignIn={signIn} onDone={onDone} />)
+    );
+  const hint = () => host.querySelector("[role=alert]")?.textContent;
+  beforeEach(() => onSignIn.mockClear());
+
+  it("is the name, the theme and the ways in, without the demonstrations", () => {
+    renderSlim();
+    expect(host.querySelector(".w-show")).toBeNull();
+    expect(host.querySelectorAll(".t-theme")).toHaveLength(5);
+    expect([...host.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Kom igång", "Skapa konto", "Logga in"]);
+  });
+
+  it("shows in one greeting what the name is for", () => {
+    renderSlim();
+    pass(1200);
+    expect(find(".w-sample").textContent).toBe("Hejsan du chattar med Elin.Hur kan jag hjälpa dig?");
+    expect(find(".w-sample").getAttribute("aria-hidden")).toBe("true");
+    write(nameField(), "Maja");
+    expect(find(".w-sample").textContent).toContain("du chattar med Maja.");
+    act(() => button("Kom igång")!.click());
+    expect(onDone.mock.calls).toEqual([[{ userName: "Maja", slimWindow: false }]]);
+  });
+
+  it("needs a name for a new account, and takes it along", () => {
+    renderSlim();
+    act(() => button("Skapa konto")!.click());
+    expect(onSignIn).not.toHaveBeenCalled();
+    expect(hint()).toBe("Skriv ditt namn först. Det används i mallarna.");
+    expect(document.activeElement).toBe(nameField());
+    write(nameField(), " Maja ");
+    act(() => button("Skapa konto")!.click());
+    expect(onSignIn.mock.calls).toEqual([[{ isNew: true, userName: "Maja" }]]);
+  });
+
+  it("does not ask somebody who has an account for a name", () => {
+    renderSlim();
+    act(() => button("Logga in")!.click());
+    expect(onSignIn.mock.calls).toEqual([[{ isNew: false, userName: "" }]]);
+    expect(hint()).toBeUndefined();
+  });
+
+  it("says nothing of accounts to somebody signed in", () => {
+    act(() => root.render(<Welcome platform={extension} theme="sj" onTheme={onTheme} onDone={onDone} />));
+    expect([...host.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Kom igång"]);
+    expect(host.textContent).not.toContain("konto");
   });
 });
 

@@ -2,7 +2,7 @@
 // place so that the account and the browser cannot come to treat the same
 // settings and templates differently.
 
-import type { UserSettings } from "../types";
+import type { ModuleLayout, UserSettings } from "../types";
 import type { ListModuleId } from "./fields";
 import type { PanelTemplate, Session, TemplateDraft } from "./ports";
 
@@ -48,6 +48,44 @@ export function mergeSettings(stored: Plain, patch: Plain): Plain {
     out[key] = isMap(value) && isMap(before) ? mergeSettings(before, value) : value;
   }
   return out;
+}
+
+const isText = (value: unknown): value is string => typeof value === "string";
+
+/** The entries of a map that are what they should be; `read` answers undefined for the others. */
+const mapWith = <T>(value: unknown, read: (value: unknown) => T | undefined): Record<string, T> | undefined =>
+  isMap(value)
+    ? (Object.fromEntries(
+        Object.entries(value)
+          .map(([key, v]) => [key, read(v)] as const)
+          .filter(([, v]) => v !== undefined)
+      ) as Record<string, T>)
+    : undefined;
+const listWith = <T>(value: unknown, is: (value: unknown) => value is T): T[] | undefined =>
+  Array.isArray(value) ? value.filter(is) : undefined;
+const isModule = (value: unknown): value is ModuleLayout => isMap(value) && isText(value.id);
+
+/**
+ * Stored settings without the parts that are not what they should be, which the
+ * standard ones then stand in for. The panel would break on them, and leave
+ * somebody without the rest too. What is stored is not touched.
+ */
+export function soundSettings(raw: Partial<UserSettings>): Partial<UserSettings> {
+  const layouts = mapWith(raw.savedLayouts, (modules) => listWith(modules, isModule));
+  const sound = {
+    copyConfig: mapWith(raw.copyConfig, (buttons) => listWith(buttons, isMap)),
+    savedLayouts: layouts && Object.keys(layouts).length > 0 ? layouts : undefined,
+    layoutNames: mapWith(raw.layoutNames, (name) => (isText(name) ? name : undefined)),
+    layoutOrder: listWith(raw.layoutOrder, isText),
+    chatTemplateOrder: listWith(raw.chatTemplateOrder, isText),
+    activeLayoutId: isText(raw.activeLayoutId) ? raw.activeLayoutId : undefined,
+    userName: isText(raw.userName) ? raw.userName : undefined,
+    theme: isText(raw.theme) ? raw.theme : undefined,
+  };
+  const { welcomed, guideSeen } = raw;
+  return Object.fromEntries(
+    Object.entries({ welcomed, guideSeen, ...sound }).filter(([, value]) => value !== undefined)
+  ) as Partial<UserSettings>;
 }
 
 const text = (value: unknown): string => (typeof value === "string" ? value : "");

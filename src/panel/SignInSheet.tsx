@@ -3,11 +3,13 @@ import type { SignInProps } from "./ports";
 
 interface SheetProps {
   SignIn: ComponentType<SignInProps>;
+  isNew: boolean;
+  onDone: () => void;
   onClose: () => void;
 }
 
 /** The sign-in form over the panel. Whatever was open under it is still there after. */
-export function SignInSheet({ SignIn, onClose }: SheetProps) {
+export function SignInSheet({ SignIn, isNew, onDone, onClose }: SheetProps) {
   const sheet = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   useEffect(() => {
@@ -32,8 +34,8 @@ export function SignInSheet({ SignIn, onClose }: SheetProps) {
 
   return (
     <div className="p-cover">
-      <div ref={sheet} className="p-sheet" role="dialog" aria-modal="true" aria-label="Logga in" tabIndex={-1}>
-        <SignIn onDone={onClose} onCancel={onClose} />
+      <div ref={sheet} className="p-sheet" role="dialog" aria-modal="true" aria-label={isNew ? "Skapa konto" : "Logga in"} tabIndex={-1}>
+        <SignIn isNew={isNew} onDone={onDone} onCancel={onClose} />
       </div>
     </div>
   );

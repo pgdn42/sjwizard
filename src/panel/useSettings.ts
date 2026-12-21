@@ -17,6 +17,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { CopyConfig, ModuleLayout, UserSettings } from "../types";
 import type { Backend, Layout, Platform } from "./ports";
 import { standardSettings } from "./standard";
+import { soundSettings } from "./stored";
 
 /** Long enough to gather a burst of changes, short enough to beat a closing panel. */
 export const LAYOUT_SAVE_DELAY_MS = 600;
@@ -150,7 +151,7 @@ export function useSettings(uid: string | null, backend: Backend, kind: Platform
           });
           return;
         }
-        const stored: UserSettings = { ...standardSettings(kind), ...FROM_BEFORE, ...data };
+        const stored: UserSettings = { ...standardSettings(kind), ...FROM_BEFORE, ...soundSettings(data) };
         setFailed(false);
         // Another window switching later does not switch this one, reloaded or not.
         if (here.current === null) {

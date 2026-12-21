@@ -1,6 +1,7 @@
 // Which custom buttons a module has, where they show, and what a link opens.
 
 import type { CopyConfig, CustomButton } from "../types";
+import type { Part } from "./engine";
 import type { ModuleId } from "./fields";
 import type { IconName } from "./icons";
 import type { ButtonRef } from "./ports";
@@ -34,6 +35,23 @@ export const iconOf = (button: CustomButton): IconName =>
 
 /** Beside a name the icon only says what a press does. The variants tell nameless ones apart. */
 export const plainIconOf = (button: CustomButton): IconName => (button.type === "link" ? "link" : "copy");
+
+/** The address has come past its host, so that what follows is a part of it and not the address itself. */
+const PAST_HOST = /^\s*(?:[a-z][a-z\d+.-]*:\/\/)?(?![a-z][a-z\d+.-]*:\/\/)[^/?#\s]+[/?#]/i;
+
+/**
+ * A filled link as an address. A value with & or # in it would otherwise end the
+ * part it stands in; one that is the address itself, or the start of it, stays.
+ */
+export const addressOf = (lines: Part[][]): string =>
+  lines
+    .map((parts) =>
+      parts.reduce((line, { kind, text }) => {
+        if (kind === "gap") return line;
+        return line + (kind === "value" && PAST_HOST.test(line) ? encodeURIComponent(text) : text);
+      }, "")
+    )
+    .join("\n");
 
 /** What to open for a filled link, or null when it is not a web address. */
 export function linkFrom(text: string): string | null {

@@ -50,6 +50,8 @@ interface FormModuleProps {
   actions: LayoutActions;
   full: boolean;
   guided: boolean;
+  /** A list can be left without a choice, where nothing is chosen beforehand. */
+  canBeEmpty: boolean;
   picking: Picking | null;
   buttons: ButtonRef[];
   marks: ReadonlySet<string>;
@@ -80,6 +82,7 @@ export function FormModule(props: FormModuleProps) {
         label={isHead ? "Huvudärende" : cell.label}
         showLabel
         flex={cell.flex}
+        canBeEmpty={props.canBeEmpty}
         value={cellValue(forms[module], cell.key)}
         missing={marks.has(cellId(module, null, cell.key))}
         fields={fieldsOfCell(module, cell.key, "main", subCases.length > 0)}
@@ -268,6 +271,7 @@ interface CellViewProps {
   label: string;
   showLabel?: boolean;
   flex: string;
+  canBeEmpty?: boolean;
   value: string;
   missing: boolean;
   fields: Field[];
@@ -292,7 +296,7 @@ function openFromCell(e: MouseEvent<HTMLElement>) {
   }
 }
 
-function CellView({ cell, label, showLabel, flex, value, missing, fields, onPick, onChange }: CellViewProps) {
+function CellView({ cell, label, showLabel, flex, canBeEmpty, value, missing, fields, onPick, onChange }: CellViewProps) {
   const isDate = cell.kind === "date";
   const isChoice = CHOICES[cell.kind] !== undefined;
   // Two inputs cannot share one <label>; theirs are named one by one.
@@ -307,17 +311,24 @@ function CellView({ cell, label, showLabel, flex, value, missing, fields, onPick
       {isDate ? (
         <DateInputs names={fields.map((f) => f.name)} value={value} calendar={showLabel} onChange={onChange} />
       ) : (
-        <CellInput cell={cell} name={label} value={value} onChange={onChange} />
+        <CellInput cell={cell} name={label} canBeEmpty={canBeEmpty} value={value} onChange={onChange} />
       )}
       {onPick && fields.map((f) => <PickTarget key={f.name} name={f.name} onPick={onPick} />)}
     </Wrapper>
   );
 }
 
-function CellInput(props: { cell: Cell; name: string; value: string; onChange: (value: string) => void }) {
+function CellInput(props: {
+  cell: Cell;
+  name: string;
+  canBeEmpty?: boolean;
+  value: string;
+  onChange: (value: string) => void;
+}) {
   const { cell, name, value } = props;
-  const choices = CHOICES[cell.kind];
-  if (choices) {
+  const known = CHOICES[cell.kind];
+  if (known) {
+    const choices = props.canBeEmpty ? ["", ...known] : known;
     return (
       <select data-opens aria-label={name} value={value} onChange={(e) => props.onChange(e.target.value)}>
         {/* A value from Siebel outside the list must not look like the first one in it. */}

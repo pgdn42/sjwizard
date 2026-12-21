@@ -7,11 +7,13 @@ import { ALL_MODULES, LIST_MODULES, isCaseModule, type ListModuleId, type Module
 import {
   THEMES,
   type Backend,
+  type Layout,
   type PanelTemplate,
   type SettingsPatch,
   type TemplateDraft,
   type ThemeId,
 } from "./ports";
+import { layoutsOf } from "./useSettings";
 
 /** A template without its id, its owner or who may see it. */
 export type BackupTemplate = Omit<TemplateDraft, "ownerId" | "visibility">;
@@ -23,6 +25,8 @@ export interface Backup {
   savedLayouts: Record<string, ModuleLayout[]>;
   /** Absent in files from when there were always three layouts. */
   layoutOrder?: string[];
+  /** The chat templates below stand in an order of the user's own, not the alphabetical one. */
+  ownChatOrder?: boolean;
   copyConfig: CopyConfig;
   templates: Record<ListModuleId, BackupTemplate[]>;
 }
@@ -93,6 +97,7 @@ export function createBackup(settings: UserSettings, templates: Record<ListModul
       Object.entries(settings.savedLayouts ?? {}).map(([id, modules]) => [id, modules.map(cleanLayout)])
     ),
     ...(settings.layoutOrder && { layoutOrder: settings.layoutOrder }),
+    ...(settings.chatTemplateOrder?.length && { ownChatOrder: true }),
     copyConfig: Object.fromEntries(
       Object.entries(settings.copyConfig ?? {}).map(([list, buttons]) => [list, (buttons ?? []).map(cleanButton)])
     ),
@@ -223,6 +228,7 @@ export function readBackup(file: string): ReadResult {
         layoutNames: pickLayouts(raw.layoutNames, (name) => text(name, MAX_NAME)),
         savedLayouts: pickLayouts(raw.savedLayouts, readLayout),
         ...optional("layoutOrder", raw.layoutOrder, readOrder),
+        ...optional("ownChatOrder", raw.ownChatOrder, boolean),
         copyConfig: pick(raw.copyConfig, (key) => BUTTON_LISTS.includes(key), (buttons) => list(buttons).map(readButton)),
         templates: {
           chat: list(templates.chat ?? []).map(readTemplate),
@@ -241,6 +247,8 @@ export function readBackup(file: string): ReadResult {
 export interface RestorePlan {
   patch: SettingsPatch;
   templates: Record<ListModuleId, BackupTemplate[]>;
+  /** The chat templates in their new order: an id, or for one being added its place in `templates.chat`. */
+  chatOrder?: (string | number)[];
   /** What will happen, a sentence for each thing. Empty when the file has nothing new. */
   lines: string[];
 }
@@ -270,6 +278,46 @@ function buttonChanges(current: CopyConfig, wanted: CopyConfig): CopyConfig {
   return changes;
 }
 
+const isKnown = ({ id }: ModuleLayout) => (ALL_MODULES as string[]).includes(id);
+
+/**
+ * The file's layouts instead of those there are. One that the file lacks is only
+ * taken off the list, as when it is removed by hand.
+ */
+function layoutChanges(backup: Backup, settings: UserSettings): SettingsPatch {
+  const saved = Object.keys(backup.savedLayouts);
+  const isNamed = (id: string) => ![undefined, "", id].includes(backup.layoutNames[id]?.trim());
+  // From when there were always three, only those with a name of their own were in use.
+  const listed = backup.layoutOrder ?? saved.filter(isNamed);
+  const order = [...new Set(listed)].filter((id) => saved.includes(id));
+  if (order.length === 0) return {};
+
+  const { savedLayouts, layoutNames } = backup;
+  const wanted = layoutsOf({ ...settings, savedLayouts, layoutNames, layoutOrder: order, activeLayoutId: order[0] });
+  const shown = (layouts: Layout[], from: Record<string, ModuleLayout[]>) =>
+    JSON.stringify(layouts.map(({ id, name }) => [id, name, (from[id] ?? []).filter(isKnown).map(cleanLayout)]));
+  if (shown(wanted, savedLayouts) === shown(layoutsOf(settings), settings.savedLayouts)) return {};
+
+  // Modules that this version does not know are not in the file either, and stay.
+  const unknown = (id: string) => (settings.savedLayouts[id] ?? []).filter((m) => !isKnown(m));
+  return {
+    savedLayouts: Object.fromEntries(order.map((id) => [id, [...savedLayouts[id], ...unknown(id)]])),
+    layoutNames: Object.fromEntries(wanted.map(({ id, name }) => [id, name])),
+    layoutOrder: order,
+    ...(!order.includes(settings.activeLayoutId) && { activeLayoutId: order[0] }),
+  };
+}
+
+/** The file's order first and what it does not have after that. Undefined when nothing moves. */
+function chatOrder(backup: Backup, existing: PanelTemplate[], added: BackupTemplate[]): RestorePlan["chatOrder"] {
+  if (!backup.ownChatOrder) return undefined;
+  const places = new Map<string, string | number>(added.map((t, i) => [textsOf(t), i]));
+  for (const t of existing) if (!places.has(textsOf(t))) places.set(textsOf(t), t.id);
+  const inFile = new Set(backup.templates.chat.map((t) => places.get(textsOf(t))!));
+  const order = [...inFile, ...existing.map((t) => t.id).filter((id) => !inFile.has(id))];
+  return order.every((id, i) => id === existing[i]?.id) ? undefined : order;
+}
+
 export function planRestore(
   backup: Backup,
   settings: UserSettings,
@@ -291,6 +339,15 @@ export function planRestore(
     lines.push("Dina knappar byts ut mot dem i filen.");
   }
 
+  const layouts = layoutChanges(backup, settings);
+  if (layouts.layoutOrder) {
+    Object.assign(patch, layouts);
+    lines.push("Dina layouter byts ut mot dem i filen.");
+  }
+
+  const order = chatOrder(backup, templates.chat, added.chat);
+  if (order) lines.push("Chattmallarna får samma ordning som i filen.");
+
   const userName = backup.userName.trim();
   if (userName && userName !== (settings.userName ?? "").trim()) {
     patch.userName = userName;
@@ -302,7 +359,7 @@ export function planRestore(
     lines.push(`Temat ändras till ${THEMES.find((t) => t.id === backup.theme)?.label}.`);
   }
 
-  return { patch, templates: added, lines };
+  return { patch, templates: added, ...(order && { chatOrder: order }), lines };
 }
 
 /**
@@ -315,11 +372,16 @@ export async function restoreBackup(
   backend: Pick<Backend, "addTemplate">,
   onChange: (patch: SettingsPatch) => void
 ): Promise<void> {
+  const chatIds: string[] = [];
   for (const kind of LIST_MODULES) {
     for (const template of plan.templates[kind]) {
       // Private even if it was public once: loading a file must not publish anything.
-      await backend.addTemplate(kind, { ...template, ownerId: uid, visibility: "private" });
+      const id = await backend.addTemplate(kind, { ...template, ownerId: uid, visibility: "private" });
+      if (kind === "chat") chatIds.push(id);
     }
   }
-  if (Object.keys(plan.patch).length > 0) onChange(plan.patch);
+  const patch = { ...plan.patch };
+  // The ones added have their ids only now.
+  if (plan.chatOrder) patch.chatTemplateOrder = plan.chatOrder.map((at) => (typeof at === "number" ? chatIds[at] : at));
+  if (Object.keys(patch).length > 0) onChange(patch);
 }

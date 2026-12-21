@@ -227,6 +227,7 @@ export function ListModule(props: ListModuleProps) {
                 <button
                   type="button"
                   className="p-edit"
+                  data-opener={template.id}
                   data-guide={template.id === props.guidedId ? "edit-template" : undefined}
                   aria-label={`Ändra ${chatTemplateLabel(template, "SE")}`}
                   title="Ändra"

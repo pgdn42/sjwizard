@@ -722,4 +722,19 @@ describe("leaving", () => {
     await click(buttonSaying("Stäng ändå", host));
     expect(props.onClose).toHaveBeenCalledOnce();
   });
+
+  it("has the browser ask before a changed text is lost with the web page", async () => {
+    const leaving = () => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    const { host } = await edit(buttonIn("ersattning", saved()), { platform: WEB });
+    expect(leaving()).toBe(false);
+    await type(textOf(host), "!");
+    expect(leaving()).toBe(true);
+    await type(textOf(host), "Tåg @Tågnummer");
+    await act(async () => open.pop()!.root.unmount());
+    expect(leaving()).toBe(false);
+  });
 });

@@ -86,6 +86,7 @@ export function Toolbar(props: ToolbarProps) {
               role="menuitem"
               className="p-item"
               onClick={() => {
+                addFrom.focus();
                 setAddFrom(null);
                 props.onAddModule(id);
               }}

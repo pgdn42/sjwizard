@@ -63,6 +63,8 @@ export interface Backend {
 }
 
 export interface SignInProps {
+  /** Opens on making a new account rather than on signing in to one. */
+  isNew?: boolean;
   onDone(): void;
   onCancel(): void;
 }
@@ -193,15 +195,29 @@ export interface SettingsProps {
   onClose(): void;
 }
 export type SettingsPatch = Partial<
-  Pick<UserSettings, "theme" | "userName" | "welcomed" | "guideSeen"> & { copyConfig: CopyConfig }
+  Pick<
+    UserSettings,
+    | "theme"
+    | "userName"
+    | "welcomed"
+    | "guideSeen"
+    | "savedLayouts"
+    | "layoutNames"
+    | "layoutOrder"
+    | "activeLayoutId"
+    | "chatTemplateOrder"
+  > & { copyConfig: CopyConfig }
 >;
 
 export interface WelcomeProps {
   platform: Platform;
   theme: string;
   onTheme(theme: string): void;
-  /** For somebody who already has an account. Absent where there are none. */
-  onSignIn?(): void;
+  /**
+   * Opens the sign-in form. Absent where there are no accounts, and for somebody
+   * who is signed in already. A new account goes on with the name.
+   */
+  onSignIn?(start: { isNew: boolean; userName: string }): void;
   /** Called once, with the name as typed (possibly empty). */
   onDone(result: { userName: string; slimWindow: boolean }): void;
 }

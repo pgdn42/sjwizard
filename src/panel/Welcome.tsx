@@ -1,9 +1,13 @@
 // The first visit: a page of its own, not a dialog. What the tool does is shown
 // with its own parts, filled in by the real engine: the standard templates, the
 // standard log button and a link.
+//
+// The extension opens in the side panel, where that would not fit without
+// scrolling. There it is only the name, the theme and the ways in.
 
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { demoForms, emptyForms } from "./demoForms";
+import { addressOf } from "./buttons";
 import { copyText } from "./dom";
 import { fill, type FillContext } from "./engine";
 import { CELLS, DECISIONS, MODULE_TITLES, fieldNamed, type Cell } from "./fields";
@@ -61,9 +65,10 @@ function ButtonDemo({ platform }: { platform: Platform }) {
   const ctx: FillContext = { forms, userName: "" };
   const log = buttonText(platform.kind, "Logg");
   const link = buttonText(platform.kind, "Tåginfo");
-  const address = fill(link, ctx);
-  const complete = address.gaps.length === 0;
-  const missing = [...fill(log, ctx).gaps, ...address.gaps].map((name) => fieldNamed(name)?.cell);
+  const filledLink = fill(link, ctx);
+  const address = addressOf(filledLink.lines);
+  const complete = filledLink.gaps.length === 0;
+  const missing = [...fill(log, ctx).gaps, ...filledLink.gaps].map((name) => fieldNamed(name)?.cell);
   const set = (key: DemoCell, value: string) =>
     setForms((f) => ({ ...f, ersattning: { ...f.ersattning, [key]: value } }));
 
@@ -73,7 +78,7 @@ function ButtonDemo({ platform }: { platform: Platform }) {
     const timer = setTimeout(() => setCopied(null), COPIED_MS);
     return () => clearTimeout(timer);
   }, [copied]);
-  const open = () => platform.openLink(address.text);
+  const open = () => platform.openLink(address);
 
   return (
     <figure className="w-demo">
@@ -131,7 +136,7 @@ function ButtonDemo({ platform }: { platform: Platform }) {
               {complete ? (
                 <a
                   className="w-link"
-                  href={address.text}
+                  href={address}
                   target="_blank"
                   rel="noreferrer"
                   onClick={(e) => {
@@ -153,6 +158,15 @@ function ButtonDemo({ platform }: { platform: Platform }) {
   );
 }
 
+/** What the name is for, in the room of two lines. */
+function NameSample({ name, running }: { name: string; running: boolean }) {
+  return (
+    <p className="w-sample" aria-hidden={running}>
+      <FilledText text={GREETING.contentSE} ctx={{ forms: emptyForms(), userName: name }} blankGaps={running} />
+    </p>
+  );
+}
+
 export function Welcome({ platform, theme, onTheme, onSignIn, onDone }: WelcomeProps) {
   const [name, setName] = useState("");
   const [focused, setFocused] = useState(false);
@@ -169,13 +183,14 @@ export function Welcome({ platform, theme, onTheme, onSignIn, onDone }: WelcomeP
   const shownTheme = THEMES.some((t) => t.id === theme) ? theme : DEFAULT_THEME;
 
   const missing = asked && name.trim() === "";
+  const hasName = () => {
+    if (name.trim()) return true;
+    setAsked(true);
+    field.current?.focus();
+    return false;
+  };
   const finish = (slimWindow: boolean) => {
-    if (finished.current) return;
-    if (!name.trim()) {
-      setAsked(true);
-      field.current?.focus();
-      return;
-    }
+    if (finished.current || !hasName()) return;
     finished.current = true;
     onDone({ userName: name.trim(), slimWindow });
   };
@@ -183,6 +198,88 @@ export function Welcome({ platform, theme, onTheme, onSignIn, onDone }: WelcomeP
     e.preventDefault();
     finish(false);
   };
+
+  const hint = missing && (
+    <span id={hintId} className="w-hint" role="alert">
+      Skriv ditt namn först. Det används i mallarna.
+    </span>
+  );
+  const nameForm = (below: ReactNode) => (
+    <form id={formId} className="w-name" onSubmit={submit}>
+      <label className="w-question" htmlFor={nameId}>
+        Vad heter du?
+      </label>
+      <span className="w-field">
+        <input
+          ref={field}
+          id={nameId}
+          aria-invalid={missing || undefined}
+          aria-describedby={missing ? hintId : undefined}
+          value={name}
+          placeholder={demo.name}
+          maxLength={60}
+          autoComplete="given-name"
+          spellCheck={false}
+          onFocus={() => setFocused(true)}
+          onBlur={() => {
+            setFocused(false);
+            if (!name.trim()) setName("");
+          }}
+          onChange={(e) => setName(e.target.value)}
+        />
+        {demo.typing && (
+          <span className="w-ghost" aria-hidden="true">
+            {demo.name}
+          </span>
+        )}
+      </span>
+      {below}
+    </form>
+  );
+  const start = (
+    <button type="submit" form={formId} className="w-open">
+      Kom igång
+    </button>
+  );
+  const shownName = idle ? demo.name : name;
+
+  if (platform.kind === "extension") {
+    return (
+      <main className="w-page is-slim" data-theme={shownTheme}>
+        <p className="w-mark">SJ Wizard</p>
+        <div className="w-slim">
+          <h1>Slipp skriva loggen själv</h1>
+          <p className="w-lead">Fyll i ärendets uppgifter och klicka på en knapp, så är loggen formaterad och kopierad.</p>
+          {nameForm(<div className="w-below">{hint || <NameSample name={shownName} running={idle} />}</div>)}
+          <div className="w-finish">
+            <ThemePicker value={shownTheme} onPick={onTheme} />
+          </div>
+          <div className="w-ways">
+            {start}
+            {onSignIn && (
+              <>
+                <button
+                  type="button"
+                  className="w-way"
+                  onClick={() => hasName() && onSignIn({ isNew: true, userName: name.trim() })}
+                >
+                  Skapa konto
+                </button>
+                <button
+                  type="button"
+                  className="w-way"
+                  onClick={() => onSignIn({ isNew: false, userName: name.trim() })}
+                >
+                  Logga in
+                </button>
+              </>
+            )}
+          </div>
+          {onSignIn && <p className="w-why">Med ett konto finns allt med när du loggar in på en annan dator.</p>}
+        </div>
+      </main>
+    );
+  }
 
   return (
     <main className="w-page" data-theme={shownTheme}>
@@ -196,65 +293,23 @@ export function Welcome({ platform, theme, onTheme, onSignIn, onDone }: WelcomeP
               Fyll i ärendets uppgifter och klicka på en knapp, så är loggen formaterad och kopierad. Du kan
               också skapa egna mallar.
             </p>
-            <form id={formId} className="w-name" onSubmit={submit}>
-              <label className="w-question" htmlFor={nameId}>
-                Vad heter du?
-              </label>
-              <span className="w-field">
-                <input
-                  ref={field}
-                  id={nameId}
-                  aria-invalid={missing || undefined}
-                  aria-describedby={missing ? hintId : undefined}
-                  value={name}
-                  placeholder={demo.name}
-                  maxLength={60}
-                  autoComplete="given-name"
-                  spellCheck={false}
-                  onFocus={() => setFocused(true)}
-                  onBlur={() => {
-                    setFocused(false);
-                    if (!name.trim()) setName("");
-                  }}
-                  onChange={(e) => setName(e.target.value)}
-                />
-                {demo.typing && (
-                  <span className="w-ghost" aria-hidden="true">
-                    {demo.name}
-                  </span>
-                )}
-                {missing && (
-                  <span id={hintId} className="w-hint" role="alert">
-                    Skriv ditt namn först. Det används i mallarna.
-                  </span>
-                )}
-              </span>
-            </form>
+            {nameForm(hint)}
           </section>
 
           <section className="w-finish">
             <ThemePicker value={shownTheme} onPick={onTheme} />
             <div className="w-actions">
-              <button type="submit" form={formId} className="w-open">
-                Kom igång
-              </button>
-              {onSignIn && (
-                <button type="button" className="w-account" onClick={onSignIn}>
-                  Har du redan ett konto? <strong>Logga in</strong>
-                </button>
-              )}
+              {start}
               {platform.openSlimWindow && <SlimButton onClick={() => finish(true)} />}
             </div>
           </section>
 
-          {platform.kind === "web" && (
-            <p className="w-store">Allt du skapar sparas bara i den här webbläsaren. Rensar du kakorna försvinner det.</p>
-          )}
+          <p className="w-store">Allt du skapar sparas bara i den här webbläsaren. Rensar du kakorna försvinner det.</p>
         </div>
 
         <div className="w-show">
           <div className="w-demos">
-            <NameDemo name={idle ? demo.name : name} running={idle} />
+            <NameDemo name={shownName} running={idle} />
             <ButtonDemo platform={platform} />
           </div>
         </div>

@@ -42,7 +42,7 @@ export function chatTemplateLabel(t: ChatTemplateData, lang: ChatLang): string {
  * on text always would drown label hits in incidental ones.
  */
 export function chatTemplateMatches(t: ChatTemplateData, query: string): boolean {
-  const q = query.toLowerCase();
+  const q = query.trim().toLowerCase();
   if (!q) return true;
   const labels = [t.labelSE, t.labelEN].filter(hasText);
   const haystack =
@@ -63,7 +63,7 @@ export function preferredChatLang(
   const se = hasChatLang(t, "SE");
   const en = hasChatLang(t, "EN");
   if (se !== en) return se ? "SE" : "EN";
-  const q = query.toLowerCase();
+  const q = query.trim().toLowerCase();
   if (q) {
     const matchSE = (t.labelSE ?? "").toLowerCase().includes(q);
     const matchEN = (t.labelEN ?? "").toLowerCase().includes(q);
@@ -87,7 +87,7 @@ export function effectiveChatLang(t: ChatTemplateData, chosen: ChatLang): ChatLa
  * Applies the user's saved chat-template order.
  *
  * Templates listed in `order` come first, in that order; templates without a
- * saved position go last, alphabetically by the label the row shows first
+ * saved position go last, alphabetically in Swedish by the label the row shows first
  * (the Swedish label, or the English one for an English-only template, so
  * those do not all sort as "" at the top). Shared by the panel list and the
  * autocomplete mirror so both agree on display order.
@@ -104,6 +104,6 @@ export function sortChatTemplates(
     // chatTemplateLabel coalesces: legacy Firestore docs can lack labelSE
     // entirely, and a comparator that throws would take the whole panel list
     // down with it.
-    return chatTemplateLabel(a, "SE").localeCompare(chatTemplateLabel(b, "SE"));
+    return chatTemplateLabel(a, "SE").localeCompare(chatTemplateLabel(b, "SE"), "sv");
   });
 }

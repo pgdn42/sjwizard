@@ -179,8 +179,9 @@ export function createExtensionBackend(account: Account): Backend {
   return {
     watchSession: (onSession) => join(sessionWatchers, onSession, () => session),
     signOut: () => account.signOut(),
-    SignIn: ({ onDone, onCancel }: SignInProps) =>
+    SignIn: ({ isNew, onDone, onCancel }: SignInProps) =>
       createElement(SignIn, {
+        isNew,
         onCancel,
         onDone: () => {
           // Already signed in when the form was sent: nothing else will say so.

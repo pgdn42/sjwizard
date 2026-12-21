@@ -86,8 +86,11 @@ describe("a backup file", () => {
     expect(backup).not.toHaveProperty("layoutOrder");
     expect(planRestore(backup, { ...settings, userName: "" }, none).lines).toEqual([
       "Dina knappar byts ut mot dem i filen.",
+      "Dina layouter byts ut mot dem i filen.",
       "Ditt namn ändras till Elin.",
     ]);
+    // The other two were only ever copies that nobody had named.
+    expect(planRestore(backup, settings, none).patch.layoutOrder).toEqual(["1"]);
   });
 
   it("can be made from documents older than the types", () => {
@@ -155,7 +158,7 @@ describe("reading a file", () => {
     }).replace('"surprise"', '"__proto__"');
     const backup = read(text);
     expect(Object.keys(backup).sort()).toEqual(
-      ["copyConfig", "layoutNames", "layoutOrder", "savedLayouts", "templates", "theme", "userName"].sort()
+      ["copyConfig", "layoutNames", "layoutOrder", "ownChatOrder", "savedLayouts", "templates", "theme", "userName"].sort()
     );
     expect(backup.theme).toBeNull();
     expect(backup.layoutNames).toEqual({ "1": "EVF" });
@@ -174,6 +177,8 @@ describe("loading a backup", () => {
     expect(planRestore(backup, fresh, none).lines).toEqual([
       "3 mallar läggs till.",
       "Dina knappar byts ut mot dem i filen.",
+      "Dina layouter byts ut mot dem i filen.",
+      "Chattmallarna får samma ordning som i filen.",
       "Ditt namn ändras till Elin.",
       "Temat ändras till SJ.",
     ]);
@@ -213,7 +218,47 @@ describe("loading a backup", () => {
     ]);
     expect(patches).toHaveLength(1);
     expect(patches[0]).toMatchObject({ userName: "Elin", theme: "sj" });
-    expect(patches[0]).not.toHaveProperty("layoutNames");
+  });
+
+  it("brings the layouts back, and keeps modules that only another version knows", () => {
+    const now: UserSettings = {
+      ...settings,
+      savedLayouts: { "1": [{ id: "notes" }, { id: "assistant" }], own: [{ id: "chat" }] },
+      layoutNames: { "1": "Standard", own: "Egen" },
+      layoutOrder: ["1", "own"],
+      activeLayoutId: "own",
+    };
+    expect(planRestore(backup, now, templates).patch).toEqual({
+      savedLayouts: {
+        "1": [{ id: "ticket", isCollapsed: true }, { id: "assistant" }],
+        "layout-mk3a": [{ id: "chat", isCollapsed: false, bodyHeight: 200 }],
+      },
+      layoutNames: { "1": "EVF", "layout-mk3a": "Chatt" },
+      layoutOrder: ["layout-mk3a", "1"],
+      // The one in use is not in the file.
+      activeLayoutId: "layout-mk3a",
+    });
+    expect(planRestore(backup, settings, templates).lines).toEqual([]);
+    expect(planRestore({ ...backup, savedLayouts: {} }, now, templates).lines).toEqual([]);
+  });
+
+  it("puts the chat templates in the file's order, with the ones it does not have last", async () => {
+    let made = 0;
+    const backend = { addTemplate: async () => `new-${++made}` };
+    const own = template("own", "Alfa");
+    const here = template("here", "Hej då");
+    const patches: SettingsPatch[] = [];
+    const plan = planRestore(backup, settings, { ...templates, chat: [own, here] });
+    expect(plan.lines).toEqual(["1 mall läggs till.", "Chattmallarna får samma ordning som i filen."]);
+    await restoreBackup(plan, "me", backend, (p) => patches.push(p));
+    expect(patches).toEqual([{ chatTemplateOrder: ["new-1", "here", "own"] }]);
+  });
+
+  it("leaves the order alone when the file has only the alphabetical one", () => {
+    const plain = read(createBackup({ ...settings, chatTemplateOrder: undefined }, templates));
+    const turned = { ...templates, chat: [...templates.chat].reverse() };
+    expect(planRestore(plain, settings, turned).lines).toEqual([]);
+    expect(planRestore(backup, settings, turned).chatOrder).toEqual(["tpl-1", "tpl-2"]);
   });
 
   it("replaces nothing when a template could not be added", async () => {

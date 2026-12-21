@@ -37,6 +37,8 @@ const enOnly = tpl({ id: "en", labelEN: "Bye", contentEN: "Goodbye!" });
 
 describe("sortChatTemplates", () => {
   it("sorts an English-only template by its English label, not as '' at the top", () => {
+    const oland = tpl({ id: "o", labelSE: "Åland", contentSE: "o" });
+    expect(sortChatTemplates([oland, tpl({ id: "z", labelSE: "Zeta", contentSE: "z" })], []).map((t) => t.id)).toEqual(["z", "o"]);
     const zeta = tpl({ id: "z", labelSE: "Zeta", contentSE: "z" });
     const alfa = tpl({ id: "a", labelSE: "Alfa", contentSE: "a" });
     const mitt = tpl({ id: "m", labelEN: "Middle", contentEN: "m" });
@@ -76,6 +78,8 @@ describe("one-language helpers", () => {
     expect(chatTemplateMatches(enOnly, "bye")).toBe(true);
     expect(chatTemplateMatches(bilingual, "hello")).toBe(false);
     expect(chatTemplateMatches(tpl({ contentSE: "Välkommen" }), "välk")).toBe(true);
+    expect(chatTemplateMatches(seOnly, " tack ")).toBe(true);
+    expect(chatTemplateMatches(seOnly, " ")).toBe(true);
     expect(chatTemplateMatches(tpl({}), "")).toBe(true);
   });
 

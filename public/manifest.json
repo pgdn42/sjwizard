@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "SJ Wizard",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "description": "Loggar, länkar och mallar för ärenden i Siebel och CXone.",
   "icons": {
     "16": "icon16.png",
