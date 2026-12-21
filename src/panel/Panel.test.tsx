@@ -907,6 +907,58 @@ describe("the layouts", () => {
     expect(shown.settings!.layouts).toHaveLength(1);
     expect(shown.settings!.onRemoveLayout).toBeUndefined();
   });
+
+  const on = () => host.querySelector<HTMLElement>('header .p-layout[aria-pressed="true"]')?.textContent;
+
+  it("are one per window, so that another window switching leaves this one", async () => {
+    await open();
+    store.settings.u1!.activeLayoutId = "2";
+    await store.settingsArrive();
+    expect(on()).toBe("EVF");
+
+    await click(named("MK"));
+    expect(on()).toBe("MK");
+    expect(store.settings.u1!.activeLayoutId).toBe("3");
+  });
+
+  it("stay as they were in a window that is reloaded", async () => {
+    await open();
+    await click(named("Chatt"));
+    store.settings.u1!.activeLayoutId = "3";
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await open();
+    expect(on()).toBe("Chatt");
+  });
+
+  it("stay as they were in a reloaded window that never switched", async () => {
+    await open();
+    store.settings.u1!.activeLayoutId = "2";
+    await store.settingsArrive();
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await open();
+    expect(on()).toBe("EVF");
+  });
+
+  it("start a new window where the last switch went", async () => {
+    await open();
+    await click(named("Chatt"));
+    await act(async () => root.unmount());
+    sessionStorage.clear();
+    root = createRoot(host);
+    await open();
+    expect(on()).toBe("Chatt");
+  });
+
+  it("follow the stored one when the window's own is removed elsewhere", async () => {
+    await open();
+    await click(named("MK"));
+    store.settings.u1!.layoutOrder = ["1", "2"];
+    store.settings.u1!.activeLayoutId = "2";
+    await store.settingsArrive();
+    expect(on()).toBe("Chatt");
+  });
 });
 
 describe("Noteringar", () => {
@@ -1373,6 +1425,6 @@ describe("the forms", () => {
   it("are not stored by the extension", async () => {
     await open();
     await type(named("Tågnummer"), "421");
-    expect(sessionStorage.length).toBe(0);
+    expect(sessionStorage.getItem("sjwizard:forms")).toBeNull();
   });
 });

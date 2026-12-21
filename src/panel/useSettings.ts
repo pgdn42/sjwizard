@@ -9,6 +9,9 @@
 // 2. A save carries only what changed, never the whole object. Every open panel
 //    holds a copy, and a whole-object save from one of them undoes whatever
 //    another has saved since.
+//
+// The layout a window shows is its own, so that two screens can show two. The
+// stored one is only where a new window starts.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CopyConfig, ModuleLayout, UserSettings } from "../types";
@@ -42,14 +45,39 @@ const ownName = (settings: UserSettings, id: string): string => {
  * of them: the ones in use or with a name of their own count, the others were
  * never anything but copies of the standard one.
  */
-export function layoutsOf(settings: UserSettings): Layout[] {
-  const active = activeIdOf(settings);
+export function layoutsOf(settings: UserSettings, active = activeIdOf(settings)): Layout[] {
   const listed =
     settings.layoutOrder?.filter((id) => settings.savedLayouts[id]) ??
     Object.keys(settings.savedLayouts).filter((id) => id === active || ownName(settings, id));
   const ids = listed.includes(active) ? listed : [...listed, active];
   return ids.map((id) => ({ id, name: ownName(settings, id) || STANDARD_LAYOUT }));
 }
+
+const HERE_KEY = "sjwizard:layout";
+
+/** The layout this window switched to, kept for as long as the window is open. */
+function storedHere(uid: string): string | null {
+  try {
+    const stored = JSON.parse(sessionStorage.getItem(HERE_KEY) ?? "null") as { uid?: unknown; id?: unknown } | null;
+    return stored?.uid === uid && typeof stored.id === "string" ? stored.id : null;
+  } catch {
+    return null;
+  }
+}
+
+function storeHere(uid: string, id: string) {
+  try {
+    sessionStorage.setItem(HERE_KEY, JSON.stringify({ uid, id }));
+  } catch {
+    // Without storage the window still keeps it until it is reloaded.
+  }
+}
+
+/** Removed elsewhere, or never there: then it is the stored one. */
+const shownIn = (settings: UserSettings, here: string | null): string =>
+  here && settings.savedLayouts[here] && (!settings.layoutOrder || settings.layoutOrder.includes(here))
+    ? here
+    : activeIdOf(settings);
 
 /** `backend` and `kind` must keep their identity between renders. */
 export function useSettings(uid: string | null, backend: Backend, kind: Platform["kind"]) {
@@ -65,6 +93,8 @@ export function useSettings(uid: string | null, backend: Backend, kind: Platform
   /** Layouts changed here and not stored yet. */
   const pendingLayouts = useRef<Layouts>({});
   const layoutTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** The layout this window shows; null until there is one to show. */
+  const here = useRef<string | null>(null);
 
   const show = useCallback((owner: string, settings: UserSettings) => {
     latest.current = settings;
@@ -101,10 +131,12 @@ export function useSettings(uid: string | null, backend: Backend, kind: Platform
   useEffect(() => {
     setFailed(false);
     setSaveFailed(false);
+    here.current = null;
     if (!uid) {
       setLoaded(null);
       return;
     }
+    here.current = storedHere(uid);
 
     const unsubscribe = backend.watchSettings(
       uid,
@@ -120,6 +152,11 @@ export function useSettings(uid: string | null, backend: Backend, kind: Platform
         }
         const stored: UserSettings = { ...standardSettings(kind), ...FROM_BEFORE, ...data };
         setFailed(false);
+        // Another window switching later does not switch this one, reloaded or not.
+        if (here.current === null) {
+          here.current = activeIdOf(stored);
+          storeHere(uid, here.current);
+        }
         show(uid, {
           ...stored,
           // A change still waiting to be stored outranks what the server has.
@@ -163,7 +200,7 @@ export function useSettings(uid: string | null, backend: Backend, kind: Platform
   const changeLayout = (change: (layout: ModuleLayout[]) => ModuleLayout[]) => {
     const current = latest.current;
     if (!uid || !current) return;
-    const id = activeIdOf(current);
+    const id = shownIn(current, here.current);
     const next = change(layoutOf(current, id));
     pendingLayouts.current = { ...pendingLayouts.current, [id]: next };
     show(uid, { ...current, savedLayouts: { ...current.savedLayouts, [id]: next } });
@@ -176,10 +213,12 @@ export function useSettings(uid: string | null, backend: Backend, kind: Platform
     const current = latest.current;
     if (!current || !name.trim()) return;
     const id = `layout-${Date.now().toString(36)}`;
+    const order = [...layoutsOf(current, shownIn(current, here.current)).map((l) => l.id), id];
+    goTo(id);
     save({
       savedLayouts: { [id]: layoutOf(standardSettings(kind), FALLBACK_LAYOUT_ID) },
       layoutNames: { [id]: name.trim() },
-      layoutOrder: [...layoutsOf(current).map((l) => l.id), id],
+      layoutOrder: order,
       activeLayoutId: id,
     });
   };
@@ -190,30 +229,42 @@ export function useSettings(uid: string | null, backend: Backend, kind: Platform
    */
   const removeLayout = (id: string): (() => void) | null => {
     const current = latest.current;
-    const before = current ? layoutsOf(current).map((l) => l.id) : [];
+    const shown = current ? shownIn(current, here.current) : null;
+    const before = current ? layoutsOf(current, shown!).map((l) => l.id) : [];
     const at = before.indexOf(id);
     if (!current || at < 0 || before.length < 2) return null;
     const left = before.filter((other) => other !== id);
-    const active = activeIdOf(current);
-    save({ layoutOrder: left, activeLayoutId: active === id ? left[Math.max(0, at - 1)] : active });
+    const neighbour = left[Math.max(0, at - 1)];
+    const stored = activeIdOf(current);
+    if (shown === id) goTo(neighbour);
+    save({ layoutOrder: left, activeLayoutId: stored === id ? neighbour : stored });
     return () => {
-      const now = latest.current && layoutsOf(latest.current).map((l) => l.id);
-      if (now && !now.includes(id)) save({ layoutOrder: [...now.slice(0, at), id, ...now.slice(at)], activeLayoutId: active });
+      const now = latest.current && layoutsOf(latest.current, shownIn(latest.current, here.current)).map((l) => l.id);
+      if (!now || now.includes(id)) return;
+      if (shown === id) goTo(id);
+      save({ layoutOrder: [...now.slice(0, at), id, ...now.slice(at)], activeLayoutId: stored });
     };
+  };
+
+  /** Only this window: the save that follows shows it. */
+  const goTo = (id: string) => {
+    here.current = id;
+    if (uid) storeHere(uid, id);
   };
 
   const [fallback] = useState(() => standardSettings(kind));
   const isLoaded = uid !== null && loaded?.uid === uid;
   const settings = isLoaded ? loaded.settings : fallback;
   const status: SettingsStatus = isLoaded ? "ready" : failed ? "error" : "loading";
+  const shown = shownIn(settings, isLoaded ? here.current : null);
 
   return {
     settings,
     /** "ready" is the only status the defaults are not standing in for. */
     status,
-    activeLayoutId: activeIdOf(settings),
-    layout: layoutOf(settings, activeIdOf(settings)),
-    layouts: layoutsOf(settings),
+    activeLayoutId: shown,
+    layout: layoutOf(settings, shown),
+    layouts: layoutsOf(settings, shown),
     addLayout,
     removeLayout,
     saveFailed,
@@ -224,7 +275,11 @@ export function useSettings(uid: string | null, backend: Backend, kind: Platform
     saveButtons: (changed: CopyConfig) => {
       if (Object.keys(changed).length > 0) save({ copyConfig: changed });
     },
-    switchLayout: (id: string) => save({ activeLayoutId: id }),
+    /** Here, and where the next window starts. */
+    switchLayout: (id: string) => {
+      goTo(id);
+      save({ activeLayoutId: id });
+    },
     renameLayout: (id: string, name: string) => save({ layoutNames: { [id]: name } }),
     saveChatOrder: (order: string[]) => save({ chatTemplateOrder: order }),
     /** Theme, name and the like; maps such as layoutNames are merged. */
